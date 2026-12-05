@@ -1,0 +1,90 @@
+"""Markdown and JSON reports. Results are always grouped by source type."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from .datasets import SOURCE_TYPES
+
+SOURCE_LABELS = {
+    "public_attack": "Public attack datasets",
+    "benign_lab": "Benign lab corpus",
+    "synthetic": "Synthetic fixtures",
+}
+
+
+def _row(cells: list[str]) -> str:
+    return "| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |"
+
+
+def render_markdown(ev: dict[str, Any]) -> str:
+    th = ev["thresholds"]
+    out = [
+        f"# RuleGate report: {ev['title']}",
+        "",
+        f"- RuleGate {ev['version']}, generated {ev['generated_at']}",
+        f"- Thresholds: recall >= {th['recall_min']:.0%}, FP <= {th['fp_per_10k_max']} per 10k benign events, "
+        f"benign corpus >= {th['min_benign_events']} events",
+        "- Recall = scenarios where the rule alerts on at least one *expected* event / applicable scenarios. "
+        "Alerts on other events of an attack file are not true positives.",
+        "- Gating rules (`rules/rulegate/`) decide the exit code; reference rules (`rules/sigmahq/`) never block.",
+        "",
+    ]
+
+    for source in SOURCE_TYPES:
+        scenarios = [s for s in ev["scenarios"] if s["source_type"] == source]
+        if not scenarios:
+            continue
+        out += [f"## {SOURCE_LABELS[source]} ({source})", ""]
+        if source == "benign_lab":
+            out += ["Benign scenarios feed the FP rate only; see the FP column below.", ""]
+            continue
+        out += [_row(["Rule", "Role", "Recall", "Recall status", "FP status"]),
+                _row(["---"] * 5)]
+        for rule in ev["rules"]:
+            if rule["error"]:
+                out.append(_row([rule["file"], rule["role"], "ERROR", "ERROR", "-"]))
+                continue
+            r = rule["by_source"].get(source)
+            if r is None:
+                continue
+            out.append(_row([rule["file"], rule["role"], r["recall_display"], r["recall_status"],
+                             rule["fp"]["status"]]))
+        out += ["", "### Per-scenario detail", "",
+                _row(["Rule"] + [s["id"] for s in scenarios]), _row(["---"] * (len(scenarios) + 1))]
+        for rule in ev["rules"]:
+            if rule["error"] or source not in rule["by_source"]:
+                continue
+            per = {x["scenario_id"]: x for x in rule["by_source"][source]["scenarios"]}
+            cells = []
+            for s in scenarios:
+                x = per.get(s["id"])
+                if x is None:
+                    cells.append("n/a")
+                else:
+                    mark = "detected" if x["detected"] else "missed"
+                    cells.append(f"{mark} ({x['true_positive_alerts']} expected / {x['alerts']} alerts)")
+            out.append(_row([rule["file"]] + cells))
+        out.append("")
+
+    out += ["## Datasets", "", _row(["Scenario", "Source type", "Events", "Source", "Author", "License", "SHA-256"]),
+            _row(["---"] * 7)]
+    for s in ev["scenarios"]:
+        out.append(_row([s["id"], s["source_type"], str(s["events"]), s.get("source", ""), s.get("author", ""),
+                         s.get("license", ""), s["sha256"][:16] + "..."]))
+    errors = [r for r in ev["rules"] if r["error"]]
+    if errors:
+        out += ["", "## Rule errors", ""] + [f"- `{r['file']}`: {r['error']}" for r in errors]
+    out += ["", f"**Gate: {'FAIL' if ev['exit_code'] else 'PASS'}** (exit code {ev['exit_code']})", ""]
+    return "\n".join(out)
+
+
+def write_reports(ev: dict[str, Any], md_path: str | Path) -> tuple[Path, Path]:
+    md = Path(md_path)
+    md.parent.mkdir(parents=True, exist_ok=True)
+    md.write_text(render_markdown(ev), encoding="utf-8")
+    js = md.with_suffix(".json")
+    js.write_text(json.dumps(ev, indent=2), encoding="utf-8")
+    return md, js
