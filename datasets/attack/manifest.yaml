@@ -1,0 +1,63 @@
+# Public attack scenarios for T1003.001 (LSASS memory access, Sysmon EID 10).
+#
+# Source: OTRF Security-Datasets, pinned to one commit. Data is never committed:
+# `python -m rulegate fetch` downloads each zip to data/cache/ and checks its SHA-256.
+#
+# Expected events are described by field criteria (Sigma-style, case-insensitive),
+# never by line numbers. A scenario counts as detected when a rule alerts on at
+# least one event that matches every criterion of one `expected` entry.
+
+source: OTRF Security-Datasets
+source_url: https://github.com/OTRF/Security-Datasets
+license: MIT (per the repository LICENSE file, Copyright (c) 2021 Open Threat Research Forge)
+commit: d9d40ef123d2c87d5d3df28c96bcab4f0faccc87
+base_url: https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/
+
+scenarios:
+  - id: otrf-empire-mimikatz-logonpasswords
+    file: empire_mimikatz_logonpasswords.zip
+    sha256: bb4c057b62d781be5426e011872ba1a15070c07afbb24848a14458f4b22b06fb
+    source_type: public_attack
+    technique: T1003.001
+    title: Empire Mimikatz LogonPasswords
+    otrf_id: SDWIN-190518202151
+    author: Roberto Rodriguez (@Cyb3rWard0g)
+    license: MIT
+    expected:
+      - EventID: 10
+        Channel: Microsoft-Windows-Sysmon/Operational
+        SourceImage|endswith: '\powershell.exe'
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess: '0x1010'
+
+  - id: otrf-cmd-lsass-dumpert-syscalls
+    file: cmd_lsass_memory_dumpert_syscalls.zip
+    sha256: a28dbf708685a80edfb0b3d2a00c9bf196dd394fc1d61a933878841f4872a7ed
+    source_type: public_attack
+    technique: T1003.001
+    title: Lsass Memory Dump via Syscalls (Outflank Dumpert)
+    otrf_id: SDWIN-201018225619
+    author: Roberto Rodriguez (@Cyb3rWard0g)
+    license: MIT
+    expected:
+      - EventID: 10
+        Channel: Microsoft-Windows-Sysmon/Operational
+        SourceImage|endswith: '\Outflank-Dumpert.exe'
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess: '0x1fffff'
+
+  - id: otrf-rdp-taskmanager-lsass-dump
+    file: rdp_interactive_taskmanager_lsass_dump.zip
+    sha256: a7761e64c891162e949afebf367084a6dddd2f3dac7b91bce870fcf9f6206fba
+    source_type: public_attack
+    technique: T1003.001
+    title: RDP TaskManager LSASS Dump
+    otrf_id: SDWIN-191027055035
+    author: Roberto Rodriguez (@Cyb3rWard0g)
+    license: MIT
+    expected:
+      - EventID: 10
+        Channel: Microsoft-Windows-Sysmon/Operational
+        SourceImage|endswith: '\taskmgr.exe'
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess: '0x1fffff'
