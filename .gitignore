@@ -1,0 +1,14 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Downloaded datasets are never committed
+data/cache/
+
+# Machine-readable reports are regenerated on each run
+reports/*.json
+
+# Local Claude Code settings
+.claude/settings.local.json
