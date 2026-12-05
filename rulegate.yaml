@@ -1,0 +1,14 @@
+# RuleGate thresholds and rule locations (v0.1).
+thresholds:
+  recall_min: 0.85          # minimum scenario-level recall for gating rules
+  fp_per_10k_max: 2         # maximum alerts per 10,000 benign events
+  min_benign_events: 15000  # below this, the FP status stays INCONCLUSIVE
+
+rules:
+  gating: rules/rulegate     # failing recall here makes `evaluate` exit 1
+  reference: rules/sigmahq   # reported for comparison, never blocking
+
+manifests:
+  - datasets/attack/manifest.yaml
+
+cache_dir: data/cache
