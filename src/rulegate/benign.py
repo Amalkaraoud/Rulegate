@@ -244,8 +244,24 @@ class Corpus:
         }
 
 
-def build_corpus(datasets: list[BenignDataset], cfg: dict[str, Any]) -> Corpus:
-    """Apply the common-denominator definition (protocol 4.1) to the test part."""
+class SplitError(DatasetError):
+    """A dataset of the wrong split was given (e.g. a test entry to the dev ablation)."""
+
+
+def build_corpus(datasets: list[BenignDataset], cfg: dict[str, Any], split: str = "test") -> Corpus:
+    """Apply the common-denominator definition (protocol 4.1) to one split.
+
+    split="test" (the FP verdict): dev datasets are counted as excluded.
+    split="dev" (ablations, protocol 7.1): any test dataset is refused before a
+    single file is opened, so the sealed test part is never read.
+    """
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}")
+    if split == "dev":
+        sealed = [d.id for d in datasets if d.split != "dev"]
+        if sealed:
+            raise SplitError("dev-only operation refused test dataset(s): " + ", ".join(sealed)
+                             + " (the test part stays sealed until the single test run)")
     denom, val = Denominator.from_config(cfg), Validity.from_config(cfg)
     corpus = Corpus(datasets)
     seen: set[tuple[str, int]] = set()
@@ -254,7 +270,7 @@ def build_corpus(datasets: list[BenignDataset], cfg: dict[str, Any]) -> Corpus:
 
     for ds in datasets:
         path = ds.verified_path()
-        if ds.split == "dev":
+        if ds.split != split:
             corpus.exclusions["dev_split"] += sum(1 for _ in iter_events(path))
             continue
         if ds.discarded:
@@ -289,7 +305,7 @@ def build_corpus(datasets: list[BenignDataset], cfg: dict[str, Any]) -> Corpus:
     # Validity checks (protocol 6.2).
     reasons = corpus.invalid_reasons
     if test_sets == 0:
-        reasons.append("no test dataset")
+        reasons.append(f"no {split} dataset")
     if corpus.lsass_candidates:
         share = corpus.exclusions["invalid_base_fields"] / corpus.lsass_candidates
         if share > val.max_invalid_share:
@@ -301,7 +317,7 @@ def build_corpus(datasets: list[BenignDataset], cfg: dict[str, Any]) -> Corpus:
     if corpus.n:
         host, _, share = corpus.host_shares()[0]
         if share > val.max_host_share:
-            reasons.append(f"host {host} provides {share:.1%} of the test denominator (> {val.max_host_share:.0%})")
+            reasons.append(f"host {host} provides {share:.1%} of the {split} denominator (> {val.max_host_share:.0%})")
     if windows:
         span = (max(w[1] for w in windows) - min(w[0] for w in windows)).total_seconds() / 86_400
         if span < val.min_collection_days:

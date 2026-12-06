@@ -32,6 +32,12 @@ def render_markdown(ev: dict[str, Any]) -> str:
         "- Gating rules (`rules/rulegate/`) decide the exit code; reference rules (`rules/sigmahq/`) never block.",
         "",
     ]
+    run = ev.get("test_run")
+    if run:
+        retry = f", retry of {', '.join(r[:12] for r in run['retry_of'])}" if run["retry_of"] else ""
+        out += [f"**Single test run {run['run_id'][:12]}: {run['status']} verdict** (corpus "
+                f"{run['corpus_sha256'][:12]}, config {run['config_sha256'][:12]}, HEAD "
+                f"{run['head_commit'][:12]}{retry}). Recorded in the test-run log.", ""]
 
     for source in SOURCE_TYPES:
         scenarios = [s for s in ev["scenarios"] if s["source_type"] == source]

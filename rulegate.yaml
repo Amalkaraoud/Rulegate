@@ -28,6 +28,12 @@ benign:
     min_collection_days: 7
     positive_control_processes: ['\MsMpEng.exe', '\svchost.exe', '\taskmgr.exe']
 
+# Single test run (protocol 7.3): `python -m rulegate test-run` appends to this log.
+# Append-only and hash-chained; holds hashes, counts and verdicts, no event content and
+# no local path. Commit it after each test run.
+testrun:
+  log: reports/testrun-log.jsonl
+
 # Pilot sizing (protocol 6.3): D = max(min_days, ceil(margin x min_benign_events / min(R_test, R_dev)))
 sizing:
   margin: 1.2

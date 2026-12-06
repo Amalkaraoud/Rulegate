@@ -2,6 +2,9 @@
 # To use a real corpus: copy to manifest.yaml, fill in real values, keep the data
 # under data/benign/ (ignored by Git) and list the file under benign.manifests in
 # rulegate.yaml. Only `split: test` datasets enter the common denominator N.
+# `rulegate ablate --manifest` refuses any manifest that holds a test entry, so in
+# practice keep dev and test datasets in two files (manifest.dev.yaml for ablations,
+# manifest.test.yaml) and list both under benign.manifests.
 
 data_dir: data/benign
 provenance:

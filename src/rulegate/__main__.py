@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 
 from . import __version__
+from .ablation import render_ablation, run_ablation
 from .datasets import DatasetError, fetch_scenario
 from .evaluate import attack_scenarios, evaluate, load_config
 from .export import ExportError, Pseudonymizer, export
 from .report import render_markdown, write_reports
 from .sizing import render_sizing, size_pilot, sizing_exit_code
+from .testrun import TestRunError, TestRunLogError, render_log, run_test_evaluation, runs
 
 
 def cmd_fetch(cfg) -> int:
@@ -49,6 +52,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--report", help="Markdown report path; JSON is written next to it")
     p_size = sub.add_parser("size", help="derive the collection duration from 24 h pilot exports")
     p_size.add_argument("--pilot", required=True, help="pilot manifest (see datasets/benign/pilot.example.yaml)")
+    p_run = sub.add_parser("test-run", help="single evaluation on the sealed test part, recorded in the test-run log")
+    p_run.add_argument("--report", help="Markdown report path; JSON is written next to it")
+    p_run.add_argument("--log", help="test-run log (default: testrun.log in rulegate.yaml)")
+    p_log = sub.add_parser("test-log", help="list test runs and their status (final, aborted, interrupted)")
+    p_log.add_argument("--log", help="test-run log (default: testrun.log in rulegate.yaml)")
+    p_abl = sub.add_parser("ablate", help="rule ablations on the dev part only (never affects any exit code)")
+    p_abl.add_argument("--manifest", required=True, help="benign manifest holding dev datasets only")
+    p_abl.add_argument("--report", help="Markdown report path; JSON is written next to it")
     p_exp = sub.add_parser("export", help="convert wevtutil Sysmon XML to JSON lines, pseudonymised")
     p_exp.add_argument("input", help="XML from: wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml")
     p_exp.add_argument("output", help="JSON lines file (keep it under data/, which Git ignores)")
@@ -92,6 +103,59 @@ def cmd_size(cfg, pilot: str) -> int:
     return sizing_exit_code(result)
 
 
+def _log_path(cfg, override: str | None) -> Path:
+    return Path(override or (cfg.get("testrun") or {}).get("log") or "reports/testrun-log.jsonl")
+
+
+def cmd_test_run(cfg, report: str | None, log: str | None) -> int:
+    log_path = _log_path(cfg, log)
+    try:
+        completed, ev = run_test_evaluation(cfg, log_path)
+    except KeyboardInterrupt:
+        print(f"INTERRUPTED: recorded as aborted in {log_path}; no verdict", file=sys.stderr)
+        return 130
+    except (TestRunError, DatasetError) as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"ERROR {type(exc).__name__}: {exc} (recorded as aborted in {log_path}; no verdict)",
+              file=sys.stderr)
+        return 2
+    # Results are shown only once the completed record is on disk.
+    if report:
+        md, js = write_reports(ev, report)
+        print(f"wrote {md} and {js}")
+    print(render_markdown(ev))
+    print(f"test run {completed['run_id']} recorded as final in {log_path}")
+    return completed["exit_code"]
+
+
+def cmd_test_log(cfg, log: str | None) -> int:
+    try:
+        print(render_log(runs(_log_path(cfg, log))))
+    except TestRunLogError as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_ablate(cfg, manifest: str, report: str | None) -> int:
+    try:
+        result = run_ablation(cfg, manifest)
+    except DatasetError as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    text = render_ablation(result)
+    if report:
+        md = Path(report)
+        md.parent.mkdir(parents=True, exist_ok=True)
+        md.write_text(text, encoding="utf-8")
+        md.with_suffix(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        print(f"wrote {md} and {md.with_suffix('.json')}")
+    print(text)
+    return 0  # ablations never gate
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "export":
@@ -101,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_fetch(cfg)
     if args.command == "size":
         return cmd_size(cfg, args.pilot)
+    if args.command == "test-run":
+        return cmd_test_run(cfg, args.report, args.log)
+    if args.command == "test-log":
+        return cmd_test_log(cfg, args.log)
+    if args.command == "ablate":
+        return cmd_ablate(cfg, args.manifest, args.report)
     return cmd_evaluate(cfg, args.report)
 
 
