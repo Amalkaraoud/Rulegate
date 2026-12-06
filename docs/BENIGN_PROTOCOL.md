@@ -4,7 +4,8 @@ This protocol defines how RuleGate builds a benign corpus, measures false positi
 rule for T1003.001 (LSASS access, Sysmon EID 10), and checks how overly broad conditions
 add noise. It extends [METHOD.md](METHOD.md); recall on `public_attack` data is unchanged.
 
-Status: the core v0.2 tooling is implemented (section 9). **The 24 h pilot has not been run
+Status: the v0.2 tooling is implemented, including the dev-only ablations and the test-run log
+(section 9). **The 24 h pilot has not been run
 yet**: it needs the lab hosts described in section 3. Until a benign test corpus exists, every
 rule reports `INCONCLUSIVE (no benign corpus)`.
 
@@ -178,21 +179,34 @@ add test or dev hosts rather than extending indefinitely, and record that decisi
 
 ### 7.1 Ablations, on dev only (P4)
 
-Generated rule variants live in a temporary folder, never in `rules/`. They appear in a
-separate "Ablation" report section, which never affects the exit code. All rates use the dev
-denominator, built with the definition in 4.1 applied to dev hosts.
+```
+python -m rulegate ablate --manifest datasets/benign/manifest.dev.yaml --report <path>.md
+```
+
+- **Dev only.** The manifest must hold dev datasets only. A test entry is refused before any
+  file is opened, so the test part is never read during tuning. Keep dev and test datasets in
+  two manifest files for this reason.
+- **Variants in memory.** Rule variants are built from the rule YAML and converted directly;
+  they are never written under `rules/`.
+- **No gating.** Results go to a separate "Ablation" report and never affect any exit code: the
+  command exits 0, or 2 on an input error.
+- **Dev denominator.** All rates use the definition in 4.1 applied to the dev datasets
+  (duplicates, foreign channel, non-LSASS target and invalid events excluded).
 
 1. **Per value.** For each value of a list in a selection (for example the six `GrantedAccess`
-   values):
+   values), the variant keeping only that value:
    - dev matches and rate per 10k;
-   - attack scenarios detected **only** through that value.
+   - attack scenarios detected **only** through that value, that is detected by the full rule
+     but not by the leave-one-out variant.
 
-   For example, `0x1010` is the only value that detects the Empire scenario.
-2. **Leave one out.** For each such variant, recall on `public_attack` and dev FP.
-3. **Per filter.** For SigmaHQ rules, one variant without each `filter_*`, to show how much
-   noise each filter removes and what it costs in recall.
+   For example, `0x1010` is the only value that detects the Empire scenario (checked by a test
+   on the OTRF data).
+2. **Leave one out.** For each value, the variant without it: recall on `public_attack` and
+   dev rate.
+3. **Per filter.** For each negated `filter*` block (as in SigmaHQ rules), one variant with that
+   block disabled, to show how much noise it removes and what it costs in recall.
 4. **Top noise.** The 10 most frequent (`SourceImage`, `GrantedAccess`, first `CallTrace`
-   module) tuples among dev matches.
+   module) tuples among the dev matches of the full rule.
 
 Exclusions are chosen from this dev evidence only.
 
@@ -203,14 +217,46 @@ re-run, and the recall gate must still pass.
 
 ### 7.3 Single test run (P6)
 
-- The frozen rule is evaluated on the test part **once**. RuleGate appends the rule hash, the
-  corpus hash and the date to a test-run log.
+```
+python -m rulegate test-run --report <path>.md     # the single evaluation
+python -m rulegate test-log                        # list runs and their status
+```
+
+The frozen rules are evaluated on the test part **once**, and the run is recorded in the
+test-run log (`testrun.log` in `rulegate.yaml`, by default `reports/testrun-log.jsonl`).
+
+- **Refusals.** Before any measurement, and without writing to the log, the run is refused if:
+  - a rule file is not committed as-is (modified, staged or untracked);
+  - no benign test dataset is configured;
+  - the test corpus already has a final verdict (it is spent);
+  - the test corpus was opened by an earlier aborted or interrupted run with other rule files
+    or settings.
+- **Records.** Each run has a `run_id`.
+  - `started` is written and forced to disk before the measurement. It holds the HEAD commit,
+    each rule's file SHA-256 and last commit, the corpus fingerprint (SHA-256 over the test
+    dataset ids, file hashes, windows and discarded flags), the configuration fingerprint
+    (thresholds, denominator and validity settings, defaults applied), the attack dataset
+    hashes, and `retry_of` when the run retries an interrupted one.
+  - `completed` follows the measurement: eligible events N, corpus validity, exclusion counts,
+    per-rule recall and FP results, and the exit code.
+  - `aborted` replaces it when the run fails with an exception or Ctrl+C; only the exception
+    type is recorded.
+- **Status.** Only a run with `completed` has a **final** verdict. `aborted (no verdict)` means
+  the run failed; `interrupted (no verdict)` means only `started` exists, because the process
+  was killed. Results are shown only after `completed` is on disk.
+- **Retry.** After an aborted or interrupted run, the same test corpus can be evaluated again
+  only with the same rule files and settings. The new run records `retry_of`.
+- **Integrity.** Each record holds the SHA-256 of the previous line. An edited or removed record
+  breaks the chain, and RuleGate refuses to read or extend a broken log or one that ends with a
+  partial line. The log holds no event content and no absolute local path: commit it after
+  each run.
 - If the rule is changed after a test result has been seen, that test part is **spent**. A
   new verdict needs a fresh test collection (new period or new hosts).
 
 ## 8. Reproducibility and privacy
 
-- **Manifest.** `datasets/benign/manifest.yaml` uses `source_type: benign_lab` and records:
+- **Manifests.** `datasets/benign/manifest.dev.yaml` and `manifest.test.yaml` (see
+  `manifest.example.yaml`) use `source_type: benign_lab` and record:
   - file SHA-256, Sysmon version and configuration SHA-256, OS builds;
   - workload script commit, exporter commit;
   - UTC window, host-to-split assignment (pseudonymised);
@@ -255,8 +301,8 @@ re-run, and the recall gate must still pass.
 | Exit code: recall FAIL or FP FAIL of a gating rule gives 1 | done |
 | Pilot sizing command (`rulegate size`) | done |
 | Exporter and pseudonymiser (`rulegate export`) | done |
-| Ablation module, limited to dev | to do |
-| Test-run log for the single test evaluation (section 7.3) | to do |
+| Ablation module, limited to dev (`rulegate ablate`) | done |
+| Test-run log for the single test evaluation (`rulegate test-run`, `test-log`) | done |
 | 24 h pilot on lab hosts | to do (needs the lab) |
 
 Tests cover, on synthetic fixtures:
@@ -270,4 +316,23 @@ Tests cover, on synthetic fixtures:
 - each corpus validity check;
 - sizing: D from pilot rates, an undetermined D naming the group when R_dev or R_test is 0,
   the bounds of 7 and 30 days, and no rule ever run on pilot data;
-- the exporter and pseudonymiser, including the system accounts kept.
+- the exporter and pseudonymiser, including the system accounts kept;
+- the test-run log:
+  - rule commit and hashes, corpus and configuration fingerprints, N, per-rule results and
+    exit code recorded;
+  - `started` already on disk when the measurement begins;
+  - aborted (exception, Ctrl+C) and interrupted (killed) runs kept distinct from a final verdict;
+  - a spent corpus refused, and a retry allowed only with the same rules and settings;
+  - an uncommitted rule (modified or untracked) refused before any measurement, with no log
+    entry;
+  - an edited record or a partial last line detected;
+- the ablations:
+  - test entries refused before any file is opened;
+  - per value, leave one out, per filter and top noise on the dev denominator;
+  - variants never written to the rule folders, and exit code 0.
+
+Mutation tests (each change applied to a fresh copy of the code) confirmed that a dedicated
+test fails for each of these guards: reuse of a spent corpus, missing `aborted` record,
+uncommitted rule accepted, hash chain not checked, `started` written after the measurement,
+test entries accepted or refused only after a file was read, leave-one-out or filter variants
+that change nothing.
