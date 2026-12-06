@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulegate"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "Detection-as-code: test Sigma rules for recall and false positives"
 readme = "README.md"
 requires-python = ">=3.11"

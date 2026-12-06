@@ -69,6 +69,8 @@ def render_markdown(ev: dict[str, Any]) -> str:
             out.append(_row([rule["file"]] + cells))
         out.append("")
 
+    out += render_fp_section(ev)
+
     out += ["## Datasets", "", _row(["Scenario", "Source type", "Events", "Source", "Author", "License", "SHA-256"]),
             _row(["---"] * 7)]
     for s in ev["scenarios"]:
@@ -79,6 +81,47 @@ def render_markdown(ev: dict[str, Any]) -> str:
         out += ["", "## Rule errors", ""] + [f"- `{r['file']}`: {r['error']}" for r in errors]
     out += ["", f"**Gate: {'FAIL' if ev['exit_code'] else 'PASS'}** (exit code {ev['exit_code']})", ""]
     return "\n".join(out)
+
+
+def _fmt(x: float | None, digits: int = 2) -> str:
+    return "-" if x is None else f"{x:.{digits}f}"
+
+
+def _top(items: list[dict[str, Any]]) -> str:
+    return f"{items[0]['value']} ({items[0]['share']:.0%})" if items else "-"
+
+
+def render_fp_section(ev: dict[str, Any]) -> list[str]:
+    th = ev["thresholds"]
+    benign = ev.get("benign", {"present": False})
+    out = ["## False positives (benign_lab, test part)", ""]
+    if not benign["present"]:
+        return out + ["No benign corpus: FP status is `INCONCLUSIVE (no benign corpus)` for every rule.", ""]
+
+    validity = "valid" if benign["valid"] else "INVALID: " + "; ".join(benign["invalid_reasons"])
+    out += [
+        f"- Common denominator N = **{benign['n']}** eligible events (Sysmon EID 10, Sysmon channel, "
+        f"LSASS target, valid base fields, duplicates removed). The same N is used for every rule.",
+        f"- Corpus: {validity}",
+        f"- Verdict (option A): PASS if A x 10,000 / N <= {th['fp_per_10k_max']} with N >= "
+        f"{th['min_benign_events']}; Poisson bounds and concentration are indicators only.",
+        "",
+        _row(["Exclusion step", "Events removed"]), _row(["---"] * 2),
+    ]
+    out += [_row([step, str(count)]) for step, count in benign["exclusions"].items()]
+    out += ["", _row(["Rule", "Role", "A", "Rate /10k", "FP status", "95% bounds /10k",
+                      "Top host", "Top process", "Concentrated", "Alerts outside N"]),
+            _row(["---"] * 10)]
+    for rule in ev["rules"]:
+        fp = rule["fp"]
+        conc = fp.get("concentration") or {}
+        out.append(_row([
+            rule["file"], rule["role"], str(fp["alerts"]), _fmt(fp["per_10k"]), fp["status"],
+            f"{_fmt(fp['lower_bound_per_10k'])} - {_fmt(fp['upper_bound_per_10k'])}",
+            _top(conc.get("by_host", [])), _top(conc.get("by_process", [])),
+            "yes" if conc.get("concentrated") else "no", str(fp.get("alerts_outside_denominator", 0)),
+        ]))
+    return out + [""]
 
 
 def write_reports(ev: dict[str, Any], md_path: str | Path) -> tuple[Path, Path]:

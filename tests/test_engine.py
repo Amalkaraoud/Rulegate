@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from rulegate.__main__ import evaluate, load_config
+from rulegate.evaluate import evaluate, load_config
 from rulegate.datasets import iter_events, load_manifest
 from rulegate.engine import convert_rule, load_events, run_rule
 

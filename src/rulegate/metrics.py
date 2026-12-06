@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 FP_NO_CORPUS = "INCONCLUSIVE (no benign corpus)"
@@ -101,33 +104,115 @@ def recall(results: list[ScenarioResult]) -> Recall:
     return Recall(sum(r.detected for r in results), len(results))
 
 
+# --- Poisson bounds (indicators only, never part of the verdict) -------------------
+
+def _poisson_cdf(k: int, mu: float) -> float:
+    """P(X <= k) for X ~ Poisson(mu), summed in log space."""
+    if mu <= 0:
+        return 1.0
+    log_mu = math.log(mu)
+    return min(1.0, sum(math.exp(i * log_mu - mu - math.lgamma(i + 1)) for i in range(k + 1)))
+
+
+def poisson_upper(k: int, confidence: float = 0.95) -> float:
+    """One-sided upper bound on the Poisson mean after observing k events."""
+    alpha = 1 - confidence
+    lo, hi = 0.0, k + 10 * math.sqrt(k + 1) + 10
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if _poisson_cdf(k, mid) > alpha else (lo, mid)
+    return (lo + hi) / 2
+
+
+def poisson_lower(k: int, confidence: float = 0.95) -> float:
+    """One-sided lower bound on the Poisson mean after observing k events."""
+    if k == 0:
+        return 0.0
+    alpha = 1 - confidence
+    lo, hi = 0.0, k + 10 * math.sqrt(k) + 10
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if 1 - _poisson_cdf(k - 1, mid) < alpha else (lo, mid)
+    return (lo + hi) / 2
+
+
+# --- FP verdict (option A) --------------------------------------------------------
+
 @dataclass
 class FalsePositives:
     status: str
-    events: int
-    alerts: int
+    events: int  # N, the common denominator
+    alerts: int  # A, matches inside N
     per_10k: float | None
-    upper_bound_per_10k: float | None  # rule of three, used when alerts == 0
+    upper_bound_per_10k: float | None  # 95% one-sided, indicator only
+    lower_bound_per_10k: float | None  # 95% one-sided, indicator only
 
 
-def fp_status(alerts: int, benign_events: int, fp_per_10k_max: float, min_benign_events: int) -> FalsePositives:
-    """FP verdict over a benign corpus.
+def fp_status(
+    alerts: int,
+    benign_events: int,
+    fp_per_10k_max: float,
+    min_benign_events: int,
+    *,
+    corpus: bool = True,
+    invalid_reason: str | None = None,
+) -> FalsePositives:
+    """FP verdict over the common benign test denominator (option A).
 
     * No benign corpus: INCONCLUSIVE, never PASS.
-    * Fewer than ``min_benign_events``: INCONCLUSIVE. With 0 alerts on N events the
-      95% upper bound on the FP rate is 3/N (rule of three), i.e. 30000/N per 10k;
-      at N=15000 that is exactly 2 per 10k, the threshold.
-    * Otherwise PASS if alerts per 10k <= fp_per_10k_max, else FAIL.
+    * Invalid corpus: INCONCLUSIVE, with the reason.
+    * N < min_benign_events: INCONCLUSIVE.
+    * Otherwise PASS if A x 10,000 / N <= fp_per_10k_max, else FAIL. The comparison is
+      exact (fractions), so 3 matches on 15,000 events is exactly 2 per 10k: PASS.
+
+    Poisson bounds are reported as indicators and never change the status.
     """
-    if benign_events <= 0:
-        return FalsePositives(FP_NO_CORPUS, 0, alerts, None, None)
-    per_10k = alerts * 10_000 / benign_events
-    upper = 30_000 / benign_events if alerts == 0 else None
-    if benign_events < min_benign_events:
-        bound = f", 95% upper bound {upper:.2f}/10k" if upper is not None else ""
-        return FalsePositives(
-            f"INCONCLUSIVE (N={benign_events} < {min_benign_events}{bound})",
-            benign_events, alerts, per_10k, upper,
-        )
-    status = "PASS" if per_10k <= fp_per_10k_max else "FAIL"
-    return FalsePositives(status, benign_events, alerts, per_10k, upper)
+    if not corpus:
+        return FalsePositives(FP_NO_CORPUS, 0, alerts, None, None, None)
+    per_10k = upper = lower = None
+    if benign_events > 0:
+        per_10k = alerts * 10_000 / benign_events
+        upper = poisson_upper(alerts) * 10_000 / benign_events
+        lower = poisson_lower(alerts) * 10_000 / benign_events
+    if invalid_reason:
+        status = f"INCONCLUSIVE (invalid corpus: {invalid_reason})"
+    elif benign_events < min_benign_events:
+        status = f"INCONCLUSIVE (N={benign_events} < {min_benign_events})"
+    elif Fraction(alerts * 10_000, benign_events) <= Fraction(str(fp_per_10k_max)):
+        status = "PASS"
+    else:
+        status = "FAIL"
+    return FalsePositives(status, benign_events, alerts, per_10k, upper, lower)
+
+
+# --- Concentration of matches (indicator only) ------------------------------------
+
+def _top_shares(values: list[str], top: int) -> list[dict[str, Any]]:
+    counts: Counter[str] = Counter()
+    display: dict[str, str] = {}
+    for v in values:
+        key = v.lower()
+        display.setdefault(key, v)
+        counts[key] += 1
+    total = len(values)
+    return [{"value": display[k], "count": c, "share": c / total} for k, c in counts.most_common(top)]
+
+
+def concentration(alerts: list[dict[str, Any]], top: int = 5, limit: float = 0.5) -> dict[str, Any]:
+    """Share of matches per host, per process and per (process, access) pair.
+
+    ``concentrated`` is True when one host or one process holds more than ``limit``
+    of the matches: the verdict then rests on a single source.
+    """
+    if not alerts:
+        return {"by_host": [], "by_process": [], "by_process_access": [], "concentrated": False}
+    hosts = [str(_lookup(a, "Computer") or "?") for a in alerts]
+    procs = [str(_lookup(a, "SourceImage") or "?") for a in alerts]
+    pairs = [f"{p} {_lookup(a, 'GrantedAccess') or '?'}" for a, p in zip(alerts, procs)]
+    by_host, by_process = _top_shares(hosts, top), _top_shares(procs, top)
+    return {
+        "by_host": by_host,
+        "by_process": by_process,
+        "by_process_access": _top_shares(pairs, top),
+        "concentrated": by_host[0]["share"] > limit or by_process[0]["share"] > limit,
+    }

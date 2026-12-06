@@ -4,8 +4,13 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# Downloaded datasets are never committed
+# Downloaded, benign and pilot datasets are never committed
 data/cache/
+data/benign/
+data/pilot/
+
+# Pseudonymisation keys stay outside Git
+*.key
 
 # Machine-readable reports are regenerated on each run
 reports/*.json

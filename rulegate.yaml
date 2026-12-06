@@ -1,14 +1,35 @@
-# RuleGate thresholds and rule locations (v0.1).
+# RuleGate thresholds and rule locations (v0.2).
 thresholds:
   recall_min: 0.85          # minimum scenario-level recall for gating rules
-  fp_per_10k_max: 2         # maximum alerts per 10,000 benign events
-  min_benign_events: 15000  # below this, the FP status stays INCONCLUSIVE
+  fp_per_10k_max: 2         # option A: PASS if observed rate <= this, FAIL above
+  min_benign_events: 15000  # below this N, the FP status stays INCONCLUSIVE
 
 rules:
-  gating: rules/rulegate     # failing recall here makes `evaluate` exit 1
+  gating: rules/rulegate     # recall FAIL or FP FAIL here makes `evaluate` exit 1
   reference: rules/sigmahq   # reported for comparison, never blocking
 
+# Attack datasets (public_attack). Benign data is never listed here.
 manifests:
   - datasets/attack/manifest.yaml
 
 cache_dir: data/cache
+
+# Benign corpus (docs/BENIGN_PROTOCOL.md). No manifest listed = no benign corpus,
+# so every rule reports "INCONCLUSIVE (no benign corpus)".
+benign:
+  manifests: []              # e.g. datasets/benign/manifest.yaml (see manifest.example.yaml)
+  denominator:               # common to every rule (protocol 4.1)
+    event_id: 10
+    channel: Microsoft-Windows-Sysmon/Operational
+    target_image_endswith: '\lsass.exe'
+  validity:                  # protocol 6.2
+    max_invalid_share: 0.01
+    max_host_share: 0.5
+    min_collection_days: 7
+    positive_control_processes: ['\MsMpEng.exe', '\svchost.exe', '\taskmgr.exe']
+
+# Pilot sizing (protocol 6.3): D = max(min_days, ceil(margin x min_benign_events / min(R_test, R_dev)))
+sizing:
+  margin: 1.2
+  min_days: 7
+  max_days: 30
