@@ -73,8 +73,11 @@ v0.1 has no benign corpus yet, so every rule reports
 
 `python -m rulegate evaluate` exits with **1** if any rule in `rules/rulegate/` fails recall
 on `public_attack`, fails to convert or run, or has no applicable public scenario (the gate
-fails closed). Otherwise it exits with 0. Rules in `rules/sigmahq/` are shown as a reference
-and never affect the exit code. In v0.1 the FP status is reported but does not gate.
+fails closed). Since v0.2 it also exits with 1 when a gating rule has FP **FAIL** on a valid
+benign test corpus; FP INCONCLUSIVE does not block. Otherwise it exits with 0. Rules in
+`rules/sigmahq/` are shown as a reference and never affect the exit code. The benign corpus,
+the common FP denominator and the verdict are defined in
+[BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md).
 
 ## Execution engine
 

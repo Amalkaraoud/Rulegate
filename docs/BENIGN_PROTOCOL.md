@@ -4,8 +4,9 @@ This protocol defines how RuleGate builds a benign corpus, measures false positi
 rule for T1003.001 (LSASS access, Sysmon EID 10), and checks how overly broad conditions
 add noise. It extends [METHOD.md](METHOD.md); recall on `public_attack` data is unchanged.
 
-Status: **protocol only.** The pilot has not been run yet, and the v0.2 tooling listed in
-section 9 is still to be written.
+Status: the core v0.2 tooling is implemented (section 9). **The 24 h pilot has not been run
+yet**: it needs the lab hosts described in section 3. Until a benign test corpus exists, every
+rule reports `INCONCLUSIVE (no benign corpus)`.
 
 ## 1. Decisions fixed for v0.2
 
@@ -216,35 +217,57 @@ re-run, and the recall gate must still pass.
   - security products per host.
 
   Benign data is never committed.
-- **Exporter.** A versioned script turns the Sysmon log into one JSON event per line in the
-  same format as the OTRF data (integer `EventID`, `Channel` present). It is tested on a
-  fixture.
-- **Pseudonymisation** before hashing. User names, host names and profile paths are replaced
-  with stable tokens through a keyed hash, with the key kept outside Git.
-  - Well-known system accounts and SIDs (`NT AUTHORITY\SYSTEM`, `LOCAL SERVICE`,
-    `NETWORK SERVICE`, `S-1-5-18`, ...) are **not** pseudonymised. Otherwise filters such as
-    `SourceUser|contains: 'AUTHORI'` would stop working and create false FP.
-  - A test covers this.
+- **Exporter.** `python -m rulegate export <input.xml> <output.jsonl> --key-file <key>`
+  turns the Sysmon log into one JSON event per line in the same format as the OTRF data
+  (integer `EventID` and `EventRecordID`, `Channel` and `Computer` present).
+  - The input is the XML written on each host by
+    `wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml > sysmon.xml`. Binary `.evtx`
+    is not read, because that would need an extra dependency.
+  - XML with a DTD or entity declarations is refused.
+  - Output is written atomically: nothing is left behind on error.
+- **Pseudonymisation** before hashing, on by default. The key comes from `--key-file` or
+  `RULEGATE_PSEUDO_KEY`, is kept outside Git (`*.key` is ignored), and is required unless
+  `--no-pseudonymize` is passed for local debugging.
+  - Host names, user and domain names, user profile folder names (the folder under `Users`) and
+    account SIDs (`S-1-5-21-...`) are replaced with keyed HMAC-SHA256 tokens. The tokens are
+    stable for one key, so deduplication on (`Computer`, `EventRecordID`) still works.
+  - The export makes three passes:
+    1. it learns every private identifier in the file;
+    2. it replaces them in their own fields and, as whole names, in every free-text field
+       (for example a user name inside a `CommandLine`);
+    3. it refuses to write the output if any learned identifier remains.
+  - Well-known system accounts and SIDs (`NT AUTHORITY\SYSTEM` and its localised forms such
+    as `AUTORITE NT\Système`, `LOCAL SERVICE`, `NETWORK SERVICE`, `NT SERVICE\*`,
+    `BUILTIN\*`, `S-1-5-18`, ...) are **not** pseudonymised. Otherwise filters such as
+    `SourceUser|contains: 'AUTHORI'` would stop working and create false FP. A test runs the
+    SigmaHQ memdump rule before and after pseudonymisation and expects the same alerts.
+  - **Residual risk.** Free text can hold personal data that is not an account, host or
+    profile name (for example a document title in a command line). Review a sample of each
+    export before sharing it beyond the lab.
 
-## 9. v0.2 tooling to build
+## 9. v0.2 tooling
 
-- **`metrics.py`.**
-  - Option A verdict and the invalid-corpus status.
-  - Exact Poisson bounds as indicators.
-  - Concentration by host, process and (process, access) pair.
-- **Common denominator.** Implemented once from section 4.1, plus the exclusion counts in 4.3.
-- **Exit code.** `evaluate` exits 1 on recall FAIL or FP FAIL of any gating rule.
-- **Pilot sizing command.** Computes r_h, the validity checks and D from pilot exports.
-- **Ablation module,** limited to dev.
-- **Exporter and pseudonymiser,** with fixtures.
-- **Tests.**
-  - The same N for every rule.
-  - Duplicates, foreign channel, non-LSASS target and invalid `GrantedAccess` are excluded
-    from N.
-  - A rule filter lowers A but not N.
-  - N = 14,999 gives INCONCLUSIVE.
-  - N = 15,000: A = 3 gives PASS, A = 4 gives FAIL.
-  - FP FAIL on a gating rule gives exit 1, on a reference rule exit 0.
-  - INCONCLUSIVE gives exit 0.
-  - System accounts are kept by the pseudonymiser.
-  - Pilot data of test hosts is never matched.
+| Item | Status |
+|---|---|
+| Option A verdict, invalid-corpus status (`metrics.py`) | done |
+| Exact Poisson bounds and match concentration, as indicators | done |
+| Common denominator and exclusion counts (`benign.py`) | done |
+| Exit code: recall FAIL or FP FAIL of a gating rule gives 1 | done |
+| Pilot sizing command (`rulegate size`) | done |
+| Exporter and pseudonymiser (`rulegate export`) | done |
+| Ablation module, limited to dev | to do |
+| Test-run log for the single test evaluation (section 7.3) | to do |
+| 24 h pilot on lab hosts | to do (needs the lab) |
+
+Tests cover, on synthetic fixtures:
+
+- the same N for every rule, while a rule filter lowers A but not N;
+- exclusion from N of duplicates, foreign channel, non-LSASS target, invalid base fields,
+  out-of-window events, dev data and discarded sessions;
+- N = 14,999 gives INCONCLUSIVE; N = 15,000 with A = 3 gives PASS (exactly 2 per 10k) and
+  with A = 4 gives FAIL;
+- FP FAIL gives exit 1 on a gating rule and 0 on a reference rule; INCONCLUSIVE gives exit 0;
+- each corpus validity check;
+- sizing: D from pilot rates, an undetermined D naming the group when R_dev or R_test is 0,
+  the bounds of 7 and 30 days, and no rule ever run on pilot data;
+- the exporter and pseudonymiser, including the system accounts kept.
