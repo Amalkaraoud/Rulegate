@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from . import __version__
 from .datasets import DatasetError, fetch_scenario
 from .evaluate import attack_scenarios, evaluate, load_config
+from .export import ExportError, Pseudonymizer, export
 from .report import render_markdown, write_reports
 from .sizing import render_sizing, size_pilot, sizing_exit_code
 
@@ -46,7 +49,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--report", help="Markdown report path; JSON is written next to it")
     p_size = sub.add_parser("size", help="derive the collection duration from 24 h pilot exports")
     p_size.add_argument("--pilot", required=True, help="pilot manifest (see datasets/benign/pilot.example.yaml)")
+    p_exp = sub.add_parser("export", help="convert wevtutil Sysmon XML to JSON lines, pseudonymised")
+    p_exp.add_argument("input", help="XML from: wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml")
+    p_exp.add_argument("output", help="JSON lines file (keep it under data/, which Git ignores)")
+    p_exp.add_argument("--key-file", help=f"pseudonymisation key file (or set {KEY_ENV}); keep it outside Git")
+    p_exp.add_argument("--no-pseudonymize", action="store_true",
+                       help="keep real names (local debugging only; never package such output)")
     return parser
+
+
+KEY_ENV = "RULEGATE_PSEUDO_KEY"
+
+
+def cmd_export(args) -> int:
+    pseudonymizer = None
+    if not args.no_pseudonymize:
+        if args.key_file:
+            key = Path(args.key_file).read_bytes().strip()
+        else:
+            key = os.environ.get(KEY_ENV, "").encode("utf-8")
+        if not key:
+            print(f"ERROR pseudonymisation needs a key: pass --key-file or set {KEY_ENV}", file=sys.stderr)
+            return 2
+        pseudonymizer = Pseudonymizer(key)
+    try:
+        count = export(args.input, args.output, pseudonymizer)
+    except (ExportError, OSError) as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 2
+    state = "pseudonymised" if pseudonymizer else "NOT pseudonymised"
+    print(f"exported {count} events to {args.output} ({state})")
+    return 0
 
 
 def cmd_size(cfg, pilot: str) -> int:
@@ -61,6 +94,8 @@ def cmd_size(cfg, pilot: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "export":
+        return cmd_export(args)  # needs no config
     cfg = load_config(args.config)
     if args.command == "fetch":
         return cmd_fetch(cfg)
