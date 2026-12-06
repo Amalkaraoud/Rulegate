@@ -104,7 +104,8 @@ committed. A mismatch aborts with an error naming the expected and actual digest
   single expected event. Real environments differ in tooling, Sysmon configuration and noise.
 - **No benign corpus.** FP behaviour is unmeasured. Note that the gating rule matches
   `0x1010`/`0x1410` without exclusions; SigmaHQ marks these masks as noisy, so an FP
-  measurement is needed before any production use.
+  measurement is needed before any production use. The v0.2 benign corpus and FP verdict are
+  specified in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md).
 - **Expected events are author-defined.** The criteria reflect our reading of each dataset.
   A wrong criterion would bias recall, which is why they are kept short and reviewable.
 - **Backend semantics.** Results depend on the pinned pySigma versions and their SQL

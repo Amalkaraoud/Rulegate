@@ -1,0 +1,250 @@
+# Benign corpus protocol (v0.2)
+
+This protocol defines how RuleGate builds a benign corpus, measures false positives (FP) per
+rule for T1003.001 (LSASS access, Sysmon EID 10), and checks how overly broad conditions
+add noise. It extends [METHOD.md](METHOD.md); recall on `public_attack` data is unchanged.
+
+Status: **protocol only.** The pilot has not been run yet, and the v0.2 tooling listed in
+section 9 is still to be written.
+
+## 1. Decisions fixed for v0.2
+
+| Topic | Decision |
+|---|---|
+| FP verdict | Observed rate on a valid test corpus of at least 15,000 eligible events: **PASS** if <= 2 per 10,000, **FAIL** if > 2 per 10,000 |
+| Exit code | A gating rule (`rules/rulegate/`) with FP **FAIL** makes `evaluate` exit 1, as recall FAIL already does |
+| INCONCLUSIVE | Shown in the report, does **not** block in v0.2 |
+| SigmaHQ rules | Informative only, never block |
+| Denominator | **The same for every rule compared** (section 4) |
+| Poisson bounds, concentration | Reported as indicators; they never change the verdict |
+
+## 2. Phases
+
+```
+P0 provision -> P1 24 h pilot -> P2 sizing -> P3 collection -> P4 tuning on dev -> P5 freeze -> P6 single test run
+```
+
+The dev/test split is fixed in P0, before any data exists. The test part stays sealed until P6.
+
+## 3. Environment and split (P0)
+
+- **Hosts.** At least 4 freshly installed Windows hosts (for example 3 workstations and 1 server),
+  assigned **by host** to `dev` (at least 2) or `test` (at least 2) before the pilot. Splitting by
+  host avoids having correlated events from one machine on both sides.
+- **Sysmon.** Same version and configuration on every host, both pinned by SHA-256. The
+  configuration logs EID 10 for `TargetImage` ending in `\lsass.exe` with **no `GrantedAccess`
+  filter**, and logs EID 10 for no other target. A filtered configuration would make
+  "0 alerts" meaningless.
+- **Workload.** A versioned activity script pinned by commit runs on every host:
+  - browsing and office work, Windows Update, Defender scans, reboots;
+  - RDP administration sessions;
+  - normal use of Task Manager and Process Explorer, which open LSASS legitimately;
+  - scheduled tasks and backup.
+- **Security products.** Record every security product on each host (Defender, EDR); these
+  are often the main LSASS accessors.
+- **No offensive tooling** on these hosts, at any time.
+
+## 4. Common denominator
+
+### 4.1 Definition
+
+For a given test corpus, **N** is the number of events that satisfy **all** of the following.
+N is computed once and used for every rule, gating or reference.
+
+1. The event belongs to the **test** part: a test host, inside the declared UTC collection
+   window, and not in a discarded session (section 6.3).
+2. `EventID = 10`, stored as an integer.
+3. `Channel = Microsoft-Windows-Sysmon/Operational`.
+4. `TargetImage` ends with `\lsass.exe` (case-insensitive).
+5. **Base fields are valid:**
+   - `SourceImage` and `TargetImage` are non-empty;
+   - `GrantedAccess` matches `^0x[0-9a-fA-F]+$`;
+   - `Computer` and `EventRecordID` are present.
+6. **No duplicates.** Only one event is kept per (`Computer`, `EventRecordID`).
+
+Fields a particular rule uses, such as `CallTrace` or `SourceUser`, are **not** base fields. An
+event where they are missing stays in N.
+
+### 4.2 Numerator
+
+**A(rule)** is the number of events **in N** on which the rule alerts. Rule-specific conditions
+and filters (`filter_*`, `CallTrace`, `SourceUser`, ...) only reduce A; they never change N.
+Alerts on events outside N are counted separately as "alerts outside the denominator" and do
+not enter the rate.
+
+```
+rate(rule) = A(rule) x 10,000 / N
+```
+
+Because every rule shares N, the rates of the gating rule and the SigmaHQ references can be
+compared directly.
+
+### 4.3 Reported exclusions
+
+The report lists how many events were removed at each step of 4.1: other EventIDs, other
+channels, non-LSASS targets, invalid base fields, duplicates, outside the window, discarded
+sessions, dev events.
+
+## 5. Verdict (option A)
+
+| Situation | FP status | Blocks in v0.2? |
+|---|---|---|
+| No `benign_lab` corpus | `INCONCLUSIVE (no benign corpus)` | no |
+| Corpus invalid (section 6.2) | `INCONCLUSIVE (invalid corpus: <reason>)` | no |
+| N < 15,000 | `INCONCLUSIVE (N=<N> < 15000)` | no |
+| N >= 15,000 and rate <= 2 per 10k | `PASS` | no |
+| N >= 15,000 and rate > 2 per 10k | `FAIL` | **yes, for gating rules** |
+
+In practice, PASS means A <= floor(2N / 10,000): A <= 3 at N = 15,000 and A <= 4 at N = 20,000.
+
+### 5.1 Poisson bounds (indicators)
+
+The report shows one-sided 95% Poisson bounds on the rate. They come from exact computation in
+pure Python, and they do not change the verdict.
+
+| A | 0 | 1 | 2 | 3 | 4 | 5 | 10 |
+|---|---|---|---|---|---|---|---|
+| upper bound U(A) | 3.00 | 4.74 | 6.30 | 7.75 | 9.15 | 10.51 | 16.96 |
+| lower bound L(A) | 0 | 0.05 | 0.36 | 0.82 | 1.37 | 1.97 | 5.43 |
+| U(A) per 10k at N = 15,000 | 2.00 | 3.16 | 4.20 | 5.17 | 6.10 | 7.01 | 11.31 |
+
+The bound per 10k is U(A) x 10,000 / N. Option A accepts some PASS results whose upper bound is
+above the threshold. For example, A = 3 at N = 15,000 gives PASS, while the upper bound is
+5.17 per 10k. The indicator makes this visible next to every verdict.
+
+### 5.2 Concentration (indicators)
+
+For each rule, the report shows how the A matches are distributed:
+
+- the share of A per host (pseudonymised) and per `SourceImage`, top 5 each;
+- the share of A per (`SourceImage`, `GrantedAccess`) pair;
+- the label **`concentrated`** when one host or one process accounts for more than 50% of A.
+
+Poisson bounds assume independent events, while one agent opening LSASS in a loop produces
+bursts. The concentration label shows when a verdict rests on a single source.
+
+## 6. Pilot, sizing and collection (P1 to P3)
+
+### 6.1 The 24 h pilot (P1)
+
+1. Run the final configuration and workload on every host for 24 h, including at least one
+   reboot and one Defender scan.
+2. Export the events with the versioned exporter (section 8) and apply the definition in 4.1
+   to each host.
+3. Compute per host:
+   - eligible events per 24 h (r_h);
+   - the share of invalid base fields;
+   - the distribution of `GrantedAccess` values.
+4. **Run no rule on the pilot data of test hosts.** For test hosts only the counts above are
+   computed, and that pilot data is then set aside. Pilot data of dev hosts may join dev.
+
+### 6.2 Validity checks
+
+The corpus, and already the pilot, is **invalid** if any of these holds:
+
+- more than 1% of EID 10 LSASS events have invalid base fields;
+- the positive control is absent: no legitimate LSASS access by expected processes (Defender,
+  `svchost.exe`, `taskmgr.exe` during the scripted session). This would mean the configuration
+  does not capture these accesses;
+- a single host provides more than 50% of the test denominator;
+- the collection lasted less than 7 days.
+
+An invalid pilot means fixing the configuration or the host mix and running the pilot again.
+
+### 6.3 Sizing (P2)
+
+With R_test = Σ r_h over test hosts and R_dev = Σ r_h over dev hosts:
+
+```
+D = max(7, ceil(1.2 x 15,000 / min(R_test, R_dev)))   days
+```
+
+The 1.2 factor is a margin for exclusions and day-to-day variation. Requiring
+`min(R_test, R_dev)` gives dev enough events for meaningful ablations too. If D exceeds 30 days,
+add test or dev hosts rather than extending indefinitely, and record that decision.
+
+### 6.4 Collection (P3)
+
+- **Stopping rule.** Collection stops when N_test >= 15,000 **and** D days have passed,
+  judged on the count of eligible events only. It never depends on rule results, because
+  stopping on results would bias the FP rate.
+- **Contamination.** Run the attack reference rules and a list of known indicators over the
+  corpus. If an attack is confirmed by independent evidence, discard the **whole capture
+  session**, never individual events. Otherwise unwanted FP could be removed by calling them
+  malicious after the fact.
+
+## 7. Tuning on dev, single test run (P4 to P6)
+
+### 7.1 Ablations, on dev only (P4)
+
+Generated rule variants live in a temporary folder, never in `rules/`. They appear in a
+separate "Ablation" report section, which never affects the exit code. All rates use the dev
+denominator, built with the definition in 4.1 applied to dev hosts.
+
+1. **Per value.** For each value of a list in a selection (for example the six `GrantedAccess`
+   values):
+   - dev matches and rate per 10k;
+   - attack scenarios detected **only** through that value.
+
+   For example, `0x1010` is the only value that detects the Empire scenario.
+2. **Leave one out.** For each such variant, recall on `public_attack` and dev FP.
+3. **Per filter.** For SigmaHQ rules, one variant without each `filter_*`, to show how much
+   noise each filter removes and what it costs in recall.
+4. **Top noise.** The 10 most frequent (`SourceImage`, `GrantedAccess`, first `CallTrace`
+   module) tuples among dev matches.
+
+Exclusions are chosen from this dev evidence only.
+
+### 7.2 Freeze (P5)
+
+The tuned rule is committed (signed) and its file hash recorded. Recall on `public_attack` is
+re-run, and the recall gate must still pass.
+
+### 7.3 Single test run (P6)
+
+- The frozen rule is evaluated on the test part **once**. RuleGate appends the rule hash, the
+  corpus hash and the date to a test-run log.
+- If the rule is changed after a test result has been seen, that test part is **spent**. A
+  new verdict needs a fresh test collection (new period or new hosts).
+
+## 8. Reproducibility and privacy
+
+- **Manifest.** `datasets/benign/manifest.yaml` uses `source_type: benign_lab` and records:
+  - file SHA-256, Sysmon version and configuration SHA-256, OS builds;
+  - workload script commit, exporter commit;
+  - UTC window, host-to-split assignment (pseudonymised);
+  - security products per host.
+
+  Benign data is never committed.
+- **Exporter.** A versioned script turns the Sysmon log into one JSON event per line in the
+  same format as the OTRF data (integer `EventID`, `Channel` present). It is tested on a
+  fixture.
+- **Pseudonymisation** before hashing. User names, host names and profile paths are replaced
+  with stable tokens through a keyed hash, with the key kept outside Git.
+  - Well-known system accounts and SIDs (`NT AUTHORITY\SYSTEM`, `LOCAL SERVICE`,
+    `NETWORK SERVICE`, `S-1-5-18`, ...) are **not** pseudonymised. Otherwise filters such as
+    `SourceUser|contains: 'AUTHORI'` would stop working and create false FP.
+  - A test covers this.
+
+## 9. v0.2 tooling to build
+
+- **`metrics.py`.**
+  - Option A verdict and the invalid-corpus status.
+  - Exact Poisson bounds as indicators.
+  - Concentration by host, process and (process, access) pair.
+- **Common denominator.** Implemented once from section 4.1, plus the exclusion counts in 4.3.
+- **Exit code.** `evaluate` exits 1 on recall FAIL or FP FAIL of any gating rule.
+- **Pilot sizing command.** Computes r_h, the validity checks and D from pilot exports.
+- **Ablation module,** limited to dev.
+- **Exporter and pseudonymiser,** with fixtures.
+- **Tests.**
+  - The same N for every rule.
+  - Duplicates, foreign channel, non-LSASS target and invalid `GrantedAccess` are excluded
+    from N.
+  - A rule filter lowers A but not N.
+  - N = 14,999 gives INCONCLUSIVE.
+  - N = 15,000: A = 3 gives PASS, A = 4 gives FAIL.
+  - FP FAIL on a gating rule gives exit 1, on a reference rule exit 0.
+  - INCONCLUSIVE gives exit 0.
+  - System accounts are kept by the pseudonymiser.
+  - Pilot data of test hosts is never matched.
