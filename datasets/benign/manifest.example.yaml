@@ -1,0 +1,31 @@
+# Example benign corpus manifest (protocol sections 3, 4 and 8). Not loaded by default.
+# To use a real corpus: copy to manifest.yaml, fill in real values, keep the data
+# under data/benign/ (ignored by Git) and list the file under benign.manifests in
+# rulegate.yaml. Only `split: test` datasets enter the common denominator N.
+
+data_dir: data/benign
+provenance:
+  sysmon_version: "15.x"                 # exact version used on every host
+  sysmon_config_sha256: "<sha256>"       # EID 10 for TargetImage \lsass.exe, no GrantedAccess filter
+  workload_commit: "<commit>"            # activity script
+  exporter_commit: "<commit>"            # rulegate export
+  os_builds: ["<build>"]
+datasets:
+  - id: host-c27d6f18e3b0-week1
+    file: host-c27d6f18e3b0-week1.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    source_type: benign_lab
+    split: test
+    host: host-c27d6f18e3b0
+    security_products: ["Microsoft Defender"]
+    window: {start: "2027-01-04T00:00:00Z", end: "2027-01-11T00:00:00Z"}
+    discarded: false
+  - id: host-0f3a9c2b1d7e-week1
+    file: host-0f3a9c2b1d7e-week1.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    source_type: benign_lab
+    split: dev
+    host: host-0f3a9c2b1d7e
+    security_products: ["Microsoft Defender"]
+    window: {start: "2027-01-04T00:00:00Z", end: "2027-01-11T00:00:00Z"}
+    discarded: false
