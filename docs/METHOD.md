@@ -79,7 +79,13 @@ benign test corpus; FP INCONCLUSIVE does not block. Otherwise it exits with 0. R
 the common FP denominator and the verdict are defined in
 [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md).
 
-Two commands support that protocol without changing the gate:
+These commands support that protocol without changing the gate:
+
+- `python -m rulegate lab-check` compares the lab host records written by `lab/check-host.ps1`
+  before the pilot (at least 4 hosts, 2 per split, distinct names, one Sysmon binary and the
+  same active rules everywhere) and writes the pilot manifest with the split fixed.
+- `python -m rulegate export` turns the event XML collected on each host (`lab/collect.ps1`)
+  into pseudonymised JSON lines; it never replaces an existing file without `--force`.
 
 - `python -m rulegate test-run` is the single evaluation on the sealed test part. It returns
   the same exit code as `evaluate`, and records the run in an append-only, hash-chained log:
@@ -119,9 +125,9 @@ committed. A mismatch aborts with an error naming the expected and actual digest
 - **No benign corpus.** FP behaviour is unmeasured. Note that the gating rule matches
   `0x1010`/`0x1410` without exclusions; SigmaHQ marks these masks as noisy, so an FP
   measurement is needed before any production use. The v0.2 benign corpus and FP verdict are
-  specified in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md); the tooling is ready, but the lab
-  pilot and collection have not been run, so every rule still reports
-  `INCONCLUSIVE (no benign corpus)`.
+  specified in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md). The tooling and the lab scripts
+  (`lab/`) are ready, but the lab pilot and collection have not been run, so every rule still
+  reports `INCONCLUSIVE (no benign corpus)`.
 - **Expected events are author-defined.** The criteria reflect our reading of each dataset.
   A wrong criterion would bias recall, which is why they are kept short and reviewable.
 - **Backend semantics.** Results depend on the pinned pySigma versions and their SQL

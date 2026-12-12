@@ -4,10 +4,10 @@ This protocol defines how RuleGate builds a benign corpus, measures false positi
 rule for T1003.001 (LSASS access, Sysmon EID 10), and checks how overly broad conditions
 add noise. It extends [METHOD.md](METHOD.md); recall on `public_attack` data is unchanged.
 
-Status: the v0.2 tooling is implemented, including the dev-only ablations and the test-run log
-(section 9). **The 24 h pilot has not been run
-yet**: it needs the lab hosts described in section 3. Until a benign test corpus exists, every
-rule reports `INCONCLUSIVE (no benign corpus)`.
+Status: the v0.2 tooling is implemented, including the dev-only ablations, the test-run log and
+the lab scripts with their P0 gate (section 9). **The 24 h pilot has not been run yet**: it
+needs the lab hosts described in section 3, set up as in [lab/README.md](../lab/README.md).
+Until a benign test corpus exists, every rule reports `INCONCLUSIVE (no benign corpus)`.
 
 ## 1. Decisions fixed for v0.2
 
@@ -45,6 +45,30 @@ The dev/test split is fixed in P0, before any data exists. The test part stays s
 - **Security products.** Record every security product on each host (Defender, EDR); these
   are often the main LSASS accessors.
 - **No offensive tooling** on these hosts, at any time.
+
+**Tooling** ([lab/README.md](../lab/README.md) gives the step-by-step procedure):
+
+- `lab/sysmon/rulegate-lsass.xml` is the pinned configuration. It logs event 10 for
+  `\lsass.exe` with no `GrantedAccess` filter and switches every other event type off, so
+  exports hold no command lines, DNS queries or file names. A test checks its content and its
+  pinned SHA-256.
+- `lab/workload.ps1` is the activity script: an hourly cycle in random order (Task Manager,
+  Process Explorer, administration queries, Notepad, Edge, robocopy backup), a Defender quick
+  scan, a Windows Update search and gpupdate every 6 hours, and a daily reboot. Each action is
+  logged in UTC. RDP sessions are done by hand.
+- `lab/check-host.ps1` records each host: the split chosen for it, Sysmon version and binary
+  hash, the active rules and their fingerprint, log size, OS build and security products. It
+  changes nothing.
+- `python -m rulegate lab-check <records> --key-file <key> --write-pilot <pilot.yaml>` is the
+  P0 gate. It requires:
+  - at least 4 hosts, at least 2 per split;
+  - distinct host names, since clones with one name would merge on (`Computer`,
+    `EventRecordID`);
+  - the same Sysmon version, binary, configuration file and active rules on every host;
+  - no failed host check.
+
+  It shows keyed host tokens only, and writes the pilot manifest with the split fixed and the
+  file hashes left to fill. That manifest is committed before the pilot.
 
 ## 4. Common denominator
 
@@ -131,8 +155,11 @@ bursts. The concentration label shows when a verdict rests on a single source.
 
 1. Run the final configuration and workload on every host for 24 h, including at least one
    reboot and one Defender scan.
-2. Export the events with the versioned exporter (section 8) and apply the definition in 4.1
-   to each host.
+2. Collect the exact UTC window on each host with `lab/collect.ps1`, which refuses a window
+   that has not ended. It flags an incomplete export when the log no longer reaches back to the
+   window start or record ids are missing. Then export each host with the versioned exporter
+   (section 8) into `data/pilot/`, apply the definition in 4.1 to each host, and fill in the
+   file hashes of the pilot manifest.
 3. Compute per host:
    - eligible events per 24 h (r_h);
    - the share of invalid base fields;
@@ -266,14 +293,26 @@ test-run log (`testrun.log` in `rulegate.yaml`, by default `reports/testrun-log.
 - **Exporter.** `python -m rulegate export <input.xml> <output.jsonl> --key-file <key>`
   turns the Sysmon log into one JSON event per line in the same format as the OTRF data
   (integer `EventID` and `EventRecordID`, `Channel` and `Computer` present).
-  - The input is the XML written on each host by
-    `wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml > sysmon.xml`. Binary `.evtx`
-    is not read, because that would need an extra dependency.
+  - The input is the XML written on each host by `lab/collect.ps1` (UTF-8), or by
+    `wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml > sysmon.xml`. UTF-16 input, which
+    `>` writes in Windows PowerShell 5.1, is also read. Binary `.evtx` is not read, because that
+    would need an extra dependency.
   - XML with a DTD or entity declarations is refused.
   - Output is written atomically: nothing is left behind on error.
+  - An existing output file is never replaced unless `--force` is given.
+  - When the output is a folder, the file is named `<host token>.jsonl`. This needs
+    pseudonymisation and a single host per input.
+  - It prints:
+    - the output SHA-256, for the manifest;
+    - the host tokens and the time span of the events;
+    - a **key id**, a short check value of the key. Equal ids across all exports and
+      `lab-check` show that one key was used, so the tokens are stable.
 - **Pseudonymisation** before hashing, on by default. The key comes from `--key-file` or
   `RULEGATE_PSEUDO_KEY`, is kept outside Git (`*.key` is ignored), and is required unless
-  `--no-pseudonymize` is passed for local debugging.
+  `--no-pseudonymize` is passed for local debugging. A key file is decoded first when it has a
+  BOM (UTF-8 or UTF-16), so the same key text gives the same tokens in any encoding. All local
+  data (raw exports, host records, pilot and benign files) lives under `data/`, which Git
+  ignores entirely.
   - Host names, user and domain names, user profile folder names (the folder under `Users`) and
     account SIDs (`S-1-5-21-...`) are replaced with keyed HMAC-SHA256 tokens. The tokens are
     stable for one key, so deduplication on (`Computer`, `EventRecordID`) still works.
@@ -303,6 +342,9 @@ test-run log (`testrun.log` in `rulegate.yaml`, by default `reports/testrun-log.
 | Exporter and pseudonymiser (`rulegate export`) | done |
 | Ablation module, limited to dev (`rulegate ablate`) | done |
 | Test-run log for the single test evaluation (`rulegate test-run`, `test-log`) | done |
+| Exporter hardening: no overwrite without `--force`, UTF-16 input, output named after the host token, key id | done |
+| Lab Sysmon configuration and host scripts (`lab/`) | done; parsed and partly run on Windows 11, not yet on a Sysmon host |
+| P0 gate and pilot manifest (`rulegate lab-check`) | done |
 | 24 h pilot on lab hosts | to do (needs the lab) |
 
 Tests cover, on synthetic fixtures:
@@ -317,6 +359,26 @@ Tests cover, on synthetic fixtures:
 - sizing: D from pilot rates, an undetermined D naming the group when R_dev or R_test is 0,
   the bounds of 7 and 30 days, and no rule ever run on pilot data;
 - the exporter and pseudonymiser, including the system accounts kept;
+- the exporter hardening:
+  - an existing file is never replaced, which would have prevented a non-pseudonymised re-export
+    from overwriting a pseudonymised one;
+  - UTF-16 input with and without BOM is read, and an unknown encoding is reported;
+  - an output folder gives `<host token>.jsonl`, for one pseudonymised host only;
+  - SHA-256, host tokens, time span and key id are reported;
+  - the same key text gives the same key in any key-file encoding;
+- the lab files:
+  - the Sysmon configuration content (event 10 on `\lsass.exe`, no `GrantedAccess`, every other
+    type off) and its pinned SHA-256, with no line-ending conversion;
+  - the scripts are ASCII, parse in Windows PowerShell 5.1 and name no offensive tool;
+  - the workload dry run changes nothing;
+- the P0 gate:
+  - too few hosts or hosts per split, a shared host name, and a Sysmon version, binary,
+    configuration or rule fingerprint that differs or is unknown all block;
+  - a failed host check blocks and names the host;
+  - a shared machine SID or a missing security product only warns;
+  - reports and the pilot manifest hold tokens only;
+  - `size` refuses the manifest until its hashes are filled in;
+  - the manifest is never replaced;
 - the test-run log:
   - rule commit and hashes, corpus and configuration fingerprints, N, per-rule results and
     exit code recorded;
