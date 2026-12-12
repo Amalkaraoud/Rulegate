@@ -1,12 +1,14 @@
 """Exporter (wevtutil XML -> JSON lines) and pseudonymisation, on fixtures."""
 
+import datetime as dt
+
 import pytest
 
 from rulegate.__main__ import main
 from rulegate.benign import Denominator, classify
-from rulegate.datasets import iter_events
+from rulegate.datasets import iter_events, sha256_file
 from rulegate.engine import load_events, run_rule
-from rulegate.export import ExportError, Pseudonymizer, export, iter_xml_events
+from rulegate.export import ExportError, Pseudonymizer, export, iter_xml_events, read_key_file
 
 from conftest import FIXTURES, ROOT
 
@@ -16,7 +18,7 @@ PRIVATE = ("alice", "martin", "corp", "ws01", "1111111111", "3333333333-1001")
 
 
 def exported(tmp_path, pseudonymizer=None, source=XML):
-    out = tmp_path / "out.jsonl"
+    out = tmp_path / ("pseudo.jsonl" if pseudonymizer else "plain.jsonl")
     export(source, out, pseudonymizer)
     return out, list(iter_events(out))
 
@@ -53,6 +55,84 @@ def test_export_accepts_root_declaration_and_bom(tmp_path, wrap):
     src = tmp_path / "in.xml"
     src.write_text(text, encoding="utf-8")
     assert [e["EventRecordID"] for e in iter_xml_events(src)] == [41001, 41002, 41003, 41004]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16 (BOM, PowerShell 5.1 >)", "utf-16-le", "utf-16-be", "utf-16-be BOM"])
+def test_export_reads_utf16_input(tmp_path, encoding):
+    text = XML.read_text(encoding="utf-8")
+    raw = {"utf-16 (BOM, PowerShell 5.1 >)": b"\xff\xfe" + text.encode("utf-16-le"),
+           "utf-16-le": text.encode("utf-16-le"),
+           "utf-16-be": text.encode("utf-16-be"),
+           "utf-16-be BOM": b"\xfe\xff" + text.encode("utf-16-be")}[encoding]
+    src = tmp_path / "in.xml"
+    src.write_bytes(raw)
+    assert list(iter_xml_events(src)) == list(iter_xml_events(XML))
+    assert list(iter_xml_events(src))[3]["SourceUser"] == "AUTORITE NT\\Système"
+
+
+def test_export_reports_an_unknown_encoding(tmp_path):
+    src = tmp_path / "ansi.xml"
+    src.write_bytes(XML.read_text(encoding="utf-8").encode("cp1252"))  # "è" is not valid UTF-8
+    out = tmp_path / "out.jsonl"
+    with pytest.raises(ExportError, match="neither UTF-8 nor UTF-16"):
+        export(src, out, None)
+    assert not out.exists()
+
+
+def test_export_never_replaces_an_existing_file(tmp_path):
+    out = tmp_path / "out.jsonl"
+    export(XML, out, Pseudonymizer(KEY))
+    before = out.read_bytes()
+    with pytest.raises(ExportError, match="already exists; pass --force"):
+        export(XML, out, None)
+    assert out.read_bytes() == before                     # still the pseudonymised file
+    export(XML, out, None, overwrite=True)
+    assert out.read_bytes() != before
+
+
+def test_export_refuses_to_replace_its_input(tmp_path):
+    src = tmp_path / "in.xml"
+    src.write_bytes(XML.read_bytes())
+    with pytest.raises(ExportError, match="replace the input"):
+        export(src, src, None, overwrite=True)
+    assert src.read_bytes() == XML.read_bytes()
+
+
+def test_export_result_describes_the_written_file(tmp_path):
+    p = Pseudonymizer(KEY)
+    res = export(XML, tmp_path / "out.jsonl", p)
+    token = Pseudonymizer(KEY).host("WS01")
+    assert res.count == 4 and res.path == tmp_path / "out.jsonl"
+    assert res.sha256 == sha256_file(res.path)
+    assert res.hosts == {token: 4}
+    assert res.first == dt.datetime(2026, 11, 2, 8, 15, 30, 123000, tzinfo=dt.timezone.utc)
+    assert res.last == dt.datetime(2026, 11, 2, 10, 30, 45, 500000, tzinfo=dt.timezone.utc)
+    assert res.key_id == Pseudonymizer(KEY).key_id() != Pseudonymizer(b"another-key").key_id()
+    assert res.key_id not in res.path.read_text(encoding="utf-8")
+    plain = export(XML, tmp_path / "plain.jsonl", None)
+    assert plain.key_id is None and plain.hosts == {"WS01.corp.example": 4}
+
+
+def test_export_to_a_folder_names_the_file_after_the_host_token(tmp_path):
+    res = export(XML, tmp_path, Pseudonymizer(KEY))
+    assert res.path == tmp_path / f"{Pseudonymizer(KEY).host('WS01')}.jsonl"
+    assert res.path.exists() and [f.name for f in tmp_path.iterdir()] == [res.path.name]
+    with pytest.raises(ExportError, match="already exists"):
+        export(XML, tmp_path, Pseudonymizer(KEY))
+
+
+def test_export_to_a_folder_needs_one_pseudonymised_host(tmp_path):
+    out = tmp_path / "pilot"
+    out.mkdir()
+    with pytest.raises(ExportError, match="needs pseudonymisation"):
+        export(XML, out, None)
+    two = tmp_path / "two.xml"
+    lines = XML.read_text(encoding="utf-8").splitlines()
+    lines[0] = lines[0].replace("<Computer>WS01.corp.example</Computer>", "<Computer>WS02</Computer>")
+    two.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(ExportError, match="2 host names"):
+        export(two, out, Pseudonymizer(KEY))
+    assert list(out.iterdir()) == []
 
 
 def test_export_refuses_dtd_and_leaves_no_partial_output(tmp_path):
@@ -190,3 +270,43 @@ def test_export_cli_with_key_file(tmp_path, capsys):
     finally:
         del os.environ["RULEGATE_PSEUDO_KEY"]
     assert out.read_bytes() == out2.read_bytes()
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "utf-8 BOM", "utf-16 BOM (Out-File in PowerShell 5.1)"])
+def test_key_file_encoding_does_not_change_the_key(tmp_path, encoding):
+    text = KEY.decode() + "\r\n"
+    raw = {"ascii": text.encode("ascii"),
+           "utf-8 BOM": b"\xef\xbb\xbf" + text.encode("utf-8"),
+           "utf-16 BOM (Out-File in PowerShell 5.1)": b"\xff\xfe" + text.encode("utf-16-le")}[encoding]
+    key = tmp_path / "pseudo.key"
+    key.write_bytes(raw)
+    assert read_key_file(key) == KEY
+
+
+def test_export_cli_refuses_to_overwrite(tmp_path, capsys):
+    """The first real export was overwritten in place by a --no-pseudonymize run."""
+    key = tmp_path / "pseudo.key"
+    key.write_bytes(KEY)
+    out = tmp_path / "out.jsonl"
+    assert main(["export", str(XML), str(out), "--key-file", str(key)]) == 0
+    pseudonymised = out.read_bytes()
+    capsys.readouterr()
+    assert main(["export", str(XML), str(out), "--no-pseudonymize"]) == 2
+    assert "already exists; pass --force" in capsys.readouterr().err
+    assert out.read_bytes() == pseudonymised
+    assert main(["export", str(XML), str(out), "--key-file", str(key), "--force"]) == 0
+    assert out.read_bytes() == pseudonymised                # same key, same bytes
+
+
+def test_export_cli_prints_hash_host_token_and_key_id(tmp_path, capsys):
+    key = tmp_path / "pseudo.key"
+    key.write_bytes(KEY)
+    assert main(["export", str(XML), str(tmp_path), "--key-file", str(key)]) == 0
+    printed = capsys.readouterr().out
+    token = Pseudonymizer(KEY).host("WS01")
+    path = tmp_path / f"{token}.jsonl"
+    assert f"key id {Pseudonymizer(KEY).key_id()}" in printed
+    assert f"sha256  {sha256_file(path)}" in printed
+    assert f"hosts   {token} (4 events)" in printed
+    assert "2026-11-02T08:15:30Z -> 2026-11-02T10:30:45Z" in printed
+    assert "ws01" not in printed.lower()

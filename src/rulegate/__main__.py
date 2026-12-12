@@ -12,7 +12,7 @@ from . import __version__
 from .ablation import render_ablation, run_ablation
 from .datasets import DatasetError, fetch_scenario
 from .evaluate import attack_scenarios, evaluate, load_config
-from .export import ExportError, Pseudonymizer, export
+from .export import ExportError, Pseudonymizer, export, read_key_file
 from .report import render_markdown, write_reports
 from .sizing import render_sizing, size_pilot, sizing_exit_code
 from .testrun import TestRunError, TestRunLogError, render_log, run_test_evaluation, runs
@@ -60,36 +60,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_abl = sub.add_parser("ablate", help="rule ablations on the dev part only (never affects any exit code)")
     p_abl.add_argument("--manifest", required=True, help="benign manifest holding dev datasets only")
     p_abl.add_argument("--report", help="Markdown report path; JSON is written next to it")
-    p_exp = sub.add_parser("export", help="convert wevtutil Sysmon XML to JSON lines, pseudonymised")
-    p_exp.add_argument("input", help="XML from: wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml")
-    p_exp.add_argument("output", help="JSON lines file (keep it under data/, which Git ignores)")
+    p_exp = sub.add_parser("export", help="convert Sysmon event XML to JSON lines, pseudonymised")
+    p_exp.add_argument("input", help="event XML from lab/collect.ps1 or wevtutil qe ... /f:xml")
+    p_exp.add_argument("output", help="JSON lines file, or an existing folder to name the file after the host "
+                                      "token (keep it under data/, which Git ignores)")
     p_exp.add_argument("--key-file", help=f"pseudonymisation key file (or set {KEY_ENV}); keep it outside Git")
     p_exp.add_argument("--no-pseudonymize", action="store_true",
                        help="keep real names (local debugging only; never package such output)")
+    p_exp.add_argument("--force", action="store_true", help="replace the output file if it exists")
     return parser
 
 
 KEY_ENV = "RULEGATE_PSEUDO_KEY"
 
 
+def _key(key_file: str | None) -> bytes:
+    """Pseudonymisation key from --key-file or the environment; empty if none."""
+    if key_file:
+        return read_key_file(key_file)
+    return os.environ.get(KEY_ENV, "").strip().encode("utf-8")
+
+
+def _utc(t) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def cmd_export(args) -> int:
     pseudonymizer = None
-    if not args.no_pseudonymize:
-        if args.key_file:
-            key = Path(args.key_file).read_bytes().strip()
-        else:
-            key = os.environ.get(KEY_ENV, "").encode("utf-8")
-        if not key:
-            print(f"ERROR pseudonymisation needs a key: pass --key-file or set {KEY_ENV}", file=sys.stderr)
-            return 2
-        pseudonymizer = Pseudonymizer(key)
     try:
-        count = export(args.input, args.output, pseudonymizer)
+        if not args.no_pseudonymize:
+            key = _key(args.key_file)
+            if not key:
+                print(f"ERROR pseudonymisation needs a key: pass --key-file or set {KEY_ENV}", file=sys.stderr)
+                return 2
+            pseudonymizer = Pseudonymizer(key)
+        res = export(args.input, args.output, pseudonymizer, overwrite=args.force)
     except (ExportError, OSError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 2
-    state = "pseudonymised" if pseudonymizer else "NOT pseudonymised"
-    print(f"exported {count} events to {args.output} ({state})")
+    state = f"pseudonymised, key id {res.key_id}" if res.key_id else "NOT pseudonymised"
+    print(f"exported {res.count} events to {res.path} ({state})")
+    print(f"  sha256  {res.sha256}")
+    print("  hosts   " + (", ".join(f"{h} ({n} events)" for h, n in sorted(res.hosts.items())) or "-"))
+    if res.first is not None:
+        span = (res.last - res.first).total_seconds() / 3600
+        print(f"  events  {_utc(res.first)} -> {_utc(res.last)} ({span:.2f} h from first to last event)")
     return 0
 
 

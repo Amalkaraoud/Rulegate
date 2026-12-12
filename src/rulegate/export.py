@@ -1,10 +1,12 @@
 """Export Sysmon events from Windows event XML to one JSON event per line.
 
-Input: the XML written on a lab host by
+Input: the event XML written on a lab host by ``lab/collect.ps1`` (UTF-8, one
+<Events> root) or by
     wevtutil qe Microsoft-Windows-Sysmon/Operational /f:xml > sysmon.xml
-(a sequence of <Event> elements without a root; a root element, an XML declaration
-and a UTF-8 BOM are also accepted). Reading binary .evtx would need an extra
-dependency, so it is out of scope.
+(a sequence of <Event> elements without a root). UTF-8 with or without BOM and
+UTF-16 (what ``>`` writes in Windows PowerShell 5.1) are accepted, as is an XML
+declaration. Reading binary .evtx would need an extra dependency, so it is out of
+scope.
 
 Output: the flat format of the OTRF data used by RuleGate (integer EventID and
 EventRecordID, Channel, Computer, then every EventData field by name).
@@ -17,13 +19,19 @@ Well-known system accounts and SIDs are kept, otherwise rule filters such as
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
 import json
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
+
+from .benign import event_time
+from .datasets import sha256_file
 
 EVENT_NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 _FORBIDDEN = re.compile(r"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -65,10 +73,23 @@ def _event_to_dict(elem: ET.Element) -> dict[str, Any]:
     return out
 
 
+def _encoding(path: Path) -> str:
+    """UTF-16 when the file starts with a UTF-16 BOM or looks like UTF-16 text, else UTF-8."""
+    with path.open("rb") as fh:
+        head = fh.read(2)
+    if head in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    if len(head) == 2 and head[0] != 0 and head[1] == 0:
+        return "utf-16-le"
+    if len(head) == 2 and head[0] == 0 and head[1] != 0:
+        return "utf-16-be"
+    return "utf-8-sig"
+
+
 def _chunks(path: Path, size: int = 1 << 16) -> Iterator[str]:
     """Yield text chunks without BOM or XML declaration; refuse DTD and entities."""
     tail = ""
-    with path.open(encoding="utf-8-sig") as fh:
+    with path.open(encoding=_encoding(path)) as fh:
         first = True
         while True:
             chunk = fh.read(size)
@@ -95,6 +116,8 @@ def iter_xml_events(path: str | Path) -> Iterator[dict[str, Any]]:
         parser.close()
     except ET.ParseError as exc:
         raise ExportError(f"malformed event XML: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ExportError(f"event XML is neither UTF-8 nor UTF-16: {exc}") from exc
 
 
 def _drain(parser: ET.XMLPullParser) -> Iterator[dict[str, Any]]:
@@ -143,6 +166,12 @@ class Pseudonymizer:
     def token(self, kind: str, value: str) -> str:
         digest = hmac.new(self._key, f"{kind}:{value.strip().lower()}".encode("utf-8"), hashlib.sha256)
         return f"{kind}-{digest.hexdigest()[:12]}"
+
+    def key_id(self) -> str:
+        """Short check value of the key, safe to print: equal ids mean equal keys, so
+        every export of a campaign can be checked to share one key (stable tokens).
+        The message has no ':' and cannot collide with a token's ``kind:value``."""
+        return hmac.new(self._key, b"rulegate-key-id", hashlib.sha256).hexdigest()[:12]
 
     # -- learning --------------------------------------------------------------
     def _add(self, kind: str, name: str) -> None:
@@ -223,24 +252,90 @@ class Pseudonymizer:
 
 # --- export ----------------------------------------------------------------------
 
-def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseudonymizer | None) -> int:
-    """Write one JSON event per line; returns the number of events.
+_BOMS = ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
+
+
+def read_key_file(path: str | Path) -> bytes:
+    """Key bytes from a key file, without surrounding whitespace.
+
+    A key written by PowerShell may carry a BOM and be UTF-16 (``Out-File`` in 5.1):
+    the text is decoded first, so the same key text gives the same tokens whatever
+    the file encoding.
+    """
+    raw = Path(path).read_bytes()
+    for bom, encoding in _BOMS:
+        if raw.startswith(bom):
+            raw = raw[len(bom):].decode(encoding).encode("utf-8")
+            break
+    return raw.strip()
+
+
+@dataclass
+class ExportResult:
+    path: Path
+    count: int
+    sha256: str
+    hosts: dict[str, int]          # Computer as written (a token when pseudonymised) -> events
+    first: dt.datetime | None      # earliest and latest event time (UtcTime, else TimeCreated)
+    last: dt.datetime | None
+    key_id: str | None             # None when not pseudonymised
+
+
+def _output_path(src: Path, out: Path, pseudonymizer: Pseudonymizer | None, hosts: set[str]) -> Path:
+    if out.is_dir():
+        if pseudonymizer is None:
+            raise ExportError("an output folder names the file after the host token, which needs "
+                              "pseudonymisation; give an output file name instead")
+        tokens = sorted({pseudonymizer.host(h) for h in hosts})
+        if len(tokens) != 1:
+            raise ExportError(f"{src} holds {len(tokens)} host names, so the output cannot be named after "
+                              "one host; give an output file name instead")
+        out = out / f"{tokens[0]}.jsonl"
+    return out
+
+
+def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseudonymizer | None,
+           *, overwrite: bool = False) -> ExportResult:
+    """Write one JSON event per line and return what was written.
+
+    ``output_path`` is a file, or an existing folder: the file is then named
+    ``<host token>.jsonl`` (one host per export, pseudonymised only). An existing
+    file is never replaced unless ``overwrite`` is set.
 
     With a pseudonymizer: pass 1 learns every private identifier of the file,
     pass 2 writes the pseudonymised events, pass 3 checks that no learned
     identifier remains. Nothing is written unless every pass succeeds.
     """
-    out = Path(output_path)
+    src, out = Path(input_path), Path(output_path)
+    if not out.is_dir() and out.exists() and not overwrite:
+        raise ExportError(f"{out} already exists; pass --force to replace it")
+    hosts: set[str] = set()
+    if pseudonymizer is not None:
+        for event in iter_xml_events(src):
+            pseudonymizer.learn(event)
+            if event.get("Computer"):
+                hosts.add(event["Computer"])
+    out = _output_path(src, out, pseudonymizer, hosts)
+    if out.exists() and not overwrite:
+        raise ExportError(f"{out} already exists; pass --force to replace it")
+    if out.resolve() == src.resolve():
+        raise ExportError("the output would replace the input XML")
+
     tmp = out.with_suffix(out.suffix + ".part")
     count = 0
+    written: Counter = Counter()
+    first = last = None
     try:
-        if pseudonymizer is not None:
-            for event in iter_xml_events(input_path):
-                pseudonymizer.learn(event)
         with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-            for event in iter_xml_events(input_path):
+            for event in iter_xml_events(src):
+                when = event_time(event)
+                if when is not None:
+                    first = when if first is None else min(first, when)
+                    last = when if last is None else max(last, when)
                 if pseudonymizer is not None:
                     event = pseudonymizer.event(event)
+                if event.get("Computer"):
+                    written[event["Computer"]] += 1
                 fh.write(json.dumps(event, ensure_ascii=False) + "\n")
                 count += 1
         if pseudonymizer is not None:
@@ -251,8 +346,10 @@ def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseud
             if leaked:
                 raise ExportError(f"pseudonymised output still contains {leaked} private identifier(s); "
                                   "nothing was written")
+        digest = sha256_file(tmp)
         tmp.replace(out)
     finally:
         if tmp.exists():
             tmp.unlink()
-    return count
+    return ExportResult(out, count, digest, dict(written), first, last,
+                        pseudonymizer.key_id() if pseudonymizer is not None else None)
