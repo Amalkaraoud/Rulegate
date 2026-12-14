@@ -159,7 +159,9 @@ bursts. The concentration label shows when a verdict rests on a single source.
    that has not ended. It flags an incomplete export when the log no longer reaches back to the
    window start or record ids are missing. Then export each host with the versioned exporter
    (section 8) into `data/pilot/`, apply the definition in 4.1 to each host, and fill in the
-   file hashes of the pilot manifest.
+   file hashes of the pilot manifest. `size` counts only the events named after the host
+   itself. Events named after another host are reported and not counted: a clone keeps the
+   Sysmon history of its source, under the source's name and record ids.
 3. Compute per host:
    - eligible events per 24 h (r_h);
    - the share of invalid base fields;
@@ -357,7 +359,8 @@ Tests cover, on synthetic fixtures:
 - FP FAIL gives exit 1 on a gating rule and 0 on a reference rule; INCONCLUSIVE gives exit 0;
 - each corpus validity check;
 - sizing: D from pilot rates, an undetermined D naming the group when R_dev or R_test is 0,
-  the bounds of 7 and 30 days, and no rule ever run on pilot data;
+  the bounds of 7 and 30 days, and no rule ever run on pilot data; events named after another
+  host (a clone's inherited history) are reported and not counted;
 - the exporter and pseudonymiser, including the system accounts kept;
 - the exporter hardening:
   - an existing file is never replaced, which would have prevented a non-pseudonymised re-export

@@ -18,8 +18,14 @@ from typing import Any
 
 import yaml
 
-from .benign import SPLITS, Denominator, Validity, classify, dedup_key, has_positive_control
+from .benign import SPLITS, Denominator, Validity, classify, dedup_key, has_positive_control, lower_keys
 from .datasets import DatasetError, DatasetIntegrityError, iter_events, sha256_file
+
+
+def _short_name(value: Any) -> str:
+    """Host name without domain, lower case: the exporter gives WS01 and WS01.corp.example
+    one token, so they are one host here too."""
+    return str(value or "").strip().split(".", 1)[0].lower()
 
 
 @dataclass
@@ -61,7 +67,15 @@ def _count_host(host: PilotHost, denom: Denominator, processes) -> dict[str, Any
     eligible: list[dict[str, Any]] = []
     candidates = invalid = 0
     access: Counter = Counter()
+    other: Counter = Counter()
+    own = _short_name(host.host)
     for event in iter_events(host.path):
+        name = _short_name(lower_keys(event).get("computer"))
+        if name and name != own:
+            # Not this host's event (protocol 4.1: it must come from the host itself), for
+            # example the Sysmon history a clone inherits from its source host.
+            other[name] += 1
+            continue
         reason = classify(event, denom)
         if reason not in ("other_event_id", "other_channel", "non_lsass_target"):
             candidates += 1
@@ -81,6 +95,7 @@ def _count_host(host: PilotHost, denom: Denominator, processes) -> dict[str, Any
         "rate_per_24h": rate, "lsass_candidates": candidates, "invalid": invalid,
         "positive_control": has_positive_control(eligible, processes),
         "top_access": access.most_common(3),
+        "other_host": sum(other.values()), "other_hosts": sorted(other),
     }
 
 
@@ -141,6 +156,10 @@ def render_sizing(result: dict[str, Any]) -> str:
         top = ", ".join(f"{a} ({c})" for a, c in h["top_access"]) or "-"
         out.append(f"| {h['host']} | {h['split']} | {h['hours']:g} | {h['eligible']} | "
                    f"{float(h['rate_per_24h']):.1f} | {share:.1%} | {top} |")
+    notes = [f"{h['host']}: {h['other_host']} event(s) named after another host ({', '.join(h['other_hosts'])}) "
+             "not counted; a clone keeps the Sysmon history of its source: check this export"
+             for h in result["hosts"] if h["other_host"]]
+    out += [""] + notes if notes else []
     out += ["", f"R_dev = {float(result['R_dev']):.1f} eligible events per 24 h, "
                 f"R_test = {float(result['R_test']):.1f} eligible events per 24 h"]
     if result["undetermined"]:

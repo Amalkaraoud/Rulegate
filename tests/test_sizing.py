@@ -101,6 +101,27 @@ def test_pilot_validity_checks(tmp_path):
     assert sizing_exit_code(result) == 1
 
 
+def test_events_named_after_another_host_are_not_counted(tmp_path):
+    """A clone inherits the Sysmon log of its source. In the short lab collection, each test
+    host's export began with the dev source host's history (its name, its record ids): those
+    events are not the test host's and must not raise its rate, whatever their record ids."""
+    manifest = write_pilot(tmp_path, STANDARD)
+    f = tmp_path / "pilot" / "host-d.jsonl"
+    inherited = [lsass_event(i + 1, "host-a") for i in range(300)]          # dev host's history
+    renamed = [lsass_event(20_000 + i, "HOST-D.lab.example") for i in range(2)]  # same host, other spelling
+    f.write_text("".join(json.dumps(e) + "\n" for e in inherited + renamed) + f.read_text(encoding="utf-8"),
+                 encoding="utf-8")
+    doc = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    next(h for h in doc["hosts"] if h["host"] == "host-d")["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest()
+    manifest.write_text(yaml.safe_dump(doc), encoding="utf-8")
+
+    result = size_pilot(config(None, tmp_path, tmp_path), manifest)
+    d = next(h for h in result["hosts"] if h["host"] == "host-d")
+    assert d["eligible"] == 402 and d["other_host"] == 300 and d["other_hosts"] == ["host-a"]
+    assert result["R_test"] == 802
+    assert "host-d: 300 event(s) named after another host (host-a) not counted" in render_sizing(result)
+
+
 def test_sizing_never_runs_rules(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("the size command must not match rules on pilot data")

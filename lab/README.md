@@ -32,6 +32,11 @@ Windows PowerShell 5.1 reads them correctly in any locale.
   - Deduplication works on (`Computer`, `EventRecordID`), so two hosts with the same name would
     merge their events.
   - In VirtualBox, generate new MAC addresses when cloning.
+  - A clone keeps the Sysmon log of its source: the same events, with the source's name and
+    record ids. Until the rename reboot it also logs its own events under the source's name.
+    Export only a window that starts after the rename, as `collect.ps1` does: an export of the
+    whole log mixes hosts. `size` reports events named after another host and does not count
+    them, but it cannot tell the source's own copy of that shared history from later events.
   - Clones keep the same machine SID. That does not matter for workgroup hosts; run
     `sysprep /generalize` before any domain join.
 - **Resources.** About 4 GB of RAM and 2 vCPUs per host. Put the hosts on a VirtualBox NAT network

@@ -7,6 +7,11 @@ __pycache__/
 # Local data is never committed: downloads (data/cache), raw lab exports, host
 # records, pilot and benign exports all live under data/
 data/
+# Raw exports and host records the lab VMs write to the shared lab/ folder (real host names)
+/lab/collecte-courte/
+/lab/*.host.json
+/lab/*.collect.json
+/lab/*.xml
 # Raw event exports dropped at the repository root by mistake
 /*.xml
 /*.jsonl
