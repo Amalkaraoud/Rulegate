@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120" width="400" height="120" role="img" aria-labelledby="rg-logo-title">
+  <title id="rg-logo-title">RuleGate</title>
+  <!-- Logo RuleGate : symbole (rulegate-icon.svg, échelle 1,5) et nom en Segoe UI Semibold, noir.
+       Le texte reste du texte SVG éditable ; sans Segoe UI, le navigateur prend une police sans empattement. -->
+  <defs>
+    <mask id="rg-logo-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect x="0" y="0" width="64" height="64" fill="#fff"/>
+      <rect x="0" y="27" width="64" height="18" fill="#000"/>
+    </mask>
+  </defs>
+  <g transform="translate(8 12) scale(1.5)">
+    <path d="M16 56 V12 H42 V56" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="miter" mask="url(#rg-logo-gap)"/>
+    <path d="M4 36 H51" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+    <path d="M50 26 L62 36 L50 46 Z" fill="#000"/>
+  </g>
+  <text x="124" y="83" fill="#000" font-family="'Segoe UI Semibold','Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-weight="600" font-size="64" letter-spacing="0">RuleGate</text>
+</svg>

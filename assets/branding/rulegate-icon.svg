@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="rg-icon-title">
+  <title id="rg-icon-title">RuleGate</title>
+  <!-- Symbole RuleGate : une règle (barre fléchée) traverse un point de contrôle (portail).
+       Les montants du portail s'interrompent autour de la barre : elle passe à travers. -->
+  <defs>
+    <mask id="rg-icon-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect x="0" y="0" width="64" height="64" fill="#fff"/>
+      <rect x="0" y="27" width="64" height="18" fill="#000"/>
+    </mask>
+  </defs>
+  <path id="rg-gate" d="M16 56 V12 H42 V56" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="miter" mask="url(#rg-icon-gap)"/>
+  <path id="rg-rule" d="M4 36 H51" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+  <path id="rg-arrow" d="M50 26 L62 36 L50 46 Z" fill="#000"/>
+</svg>
