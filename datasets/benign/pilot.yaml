@@ -1,0 +1,47 @@
+# Pilot manifest written by `rulegate lab-check` on 2026-12-13 (protocol 3 and 6.1).
+# The split is fixed here, before the pilot: commit this file before collecting.
+# After the 24 h pilot, export each host into data/pilot/ with the same key and replace
+# each sha256 with the value `rulegate export` prints. `rulegate size` refuses the file
+# until then. Host names are keyed tokens; no real name is stored here.
+data_dir: data/pilot
+provenance:
+  sysmon_version: 15.30.0.0
+  sysmon_binary_sha256: 1a5186d20f3ac172036ae67838dfd2368767ee2ff2bc551e9dfbb8eafdaab551
+  sysmon_config_sha256: bb8a53af2daafe04c43ed27d91c1342807ba35b4c5ad1c3e3a75a4ecb7c27150
+  sysmon_rules_sha256: ec1f7610ed45177e587bd72b78abad6f69ca1ee269b5655984ed67df848feaf1
+  os_builds:
+  - '26300.9457'
+  key_id: 87dc3d50f0a6
+hosts:
+- host: host-418d10d81371
+  split: dev
+  file: host-418d10d81371.jsonl
+  sha256: "fill-in-after-export"
+  hours: 24
+  os_build: '26300.9457'
+  security_products:
+  - Windows Defender
+- host: host-a98c871e841f
+  split: dev
+  file: host-a98c871e841f.jsonl
+  sha256: "fill-in-after-export"
+  hours: 24
+  os_build: '26300.9457'
+  security_products:
+  - Windows Defender
+- host: host-3d8f3a6df581
+  split: test
+  file: host-3d8f3a6df581.jsonl
+  sha256: "fill-in-after-export"
+  hours: 24
+  os_build: '26300.9457'
+  security_products:
+  - Windows Defender
+- host: host-40ad1564753d
+  split: test
+  file: host-40ad1564753d.jsonl
+  sha256: "fill-in-after-export"
+  hours: 24
+  os_build: '26300.9457'
+  security_products:
+  - Windows Defender

@@ -1,0 +1,6 @@
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "SourceImage": "C:\\Tools\\positive.exe", "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1010", "CallTrace": "C:\\Windows\\SYSTEM32\\ntdll.dll+9c534"}
+{"EventID": 10, "Channel": "Security", "SourceImage": "C:\\Tools\\other_channel.exe", "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1fffff"}
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "SourceImage": "C:\\Tools\\upper_case.exe", "TargetImage": "C:\\WINDOWS\\SYSTEM32\\LSASS.EXE", "GrantedAccess": "0x1FFFFF"}
+{"EventID": "10", "Channel": "Microsoft-Windows-Sysmon/Operational", "SourceImage": "C:\\Tools\\text_eventid.exe", "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1410"}
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "SourceImage": "C:\\Windows\\system32\\svchost.exe", "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1000"}
+{"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": "C:\\Windows\\system32\\notepad.exe", "CommandLine": "notepad.exe", "@timestamp": "2026-12-05T10:00:00Z", "host": {"name": "lab-01"}}

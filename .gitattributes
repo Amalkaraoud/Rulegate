@@ -1,0 +1,3 @@
+.githooks/* text eol=lf
+# Pinned by SHA-256 (lab/README.md): never convert line endings
+lab/sysmon/*.xml -text

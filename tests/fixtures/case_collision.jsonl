@@ -1,0 +1,3 @@
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "ProcessId": 4242, "TargetImage": "C:\\Windows\\system32\\lsass.exe"}
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "ProcessID": 4242, "TargetImage": "C:\\Windows\\system32\\lsass.exe"}
+{"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "ProcessId": 7, "ProcessID": 7, "TargetImage": "C:\\Windows\\system32\\lsass.exe"}

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Reject commit messages that carry AI attribution trailers or session links.
+msg_file="$1"
+if grep -qiE 'Co-Authored-By|Claude-Session|claude\.ai/code|Generated with Claude' "$msg_file"; then
+    echo "commit-msg: rejected, message contains a forbidden attribution line." >&2
+    exit 1
+fi
+exit 0

@@ -1,0 +1,43 @@
+<!--
+  RuleGate lab Sysmon configuration (docs/BENIGN_PROTOCOL.md, section 3).
+
+  - Event ID 10 (ProcessAccess) for every process that opens a TargetImage ending in
+    \lsass.exe, with NO GrantedAccess filter: a filtered configuration would make
+    "0 alerts" meaningless.
+  - Every other event type is switched off with an empty include rule, so the
+    benign exports hold no command lines, DNS queries or file names.
+  - Needs Sysmon 15 or later (schema 4.90).
+
+  Apply this file as-is on every host (sysmon64 -c rulegate-lsass.xml): its SHA-256
+  is pinned in lab/README.md and recorded by lab/check-host.ps1. Copy the file, do not
+  retype it: any byte changed gives another hash.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <EventFiltering>
+    <ProcessCreate onmatch="include"/>
+    <FileCreateTime onmatch="include"/>
+    <NetworkConnect onmatch="include"/>
+    <ProcessTerminate onmatch="include"/>
+    <DriverLoad onmatch="include"/>
+    <ImageLoad onmatch="include"/>
+    <CreateRemoteThread onmatch="include"/>
+    <RawAccessRead onmatch="include"/>
+    <ProcessAccess onmatch="include">
+      <TargetImage condition="end with">\lsass.exe</TargetImage>
+    </ProcessAccess>
+    <FileCreate onmatch="include"/>
+    <RegistryEvent onmatch="include"/>
+    <FileCreateStreamHash onmatch="include"/>
+    <PipeEvent onmatch="include"/>
+    <WmiEvent onmatch="include"/>
+    <DnsQuery onmatch="include"/>
+    <FileDelete onmatch="include"/>
+    <ClipboardChange onmatch="include"/>
+    <ProcessTampering onmatch="include"/>
+    <FileDeleteDetected onmatch="include"/>
+    <FileBlockExecutable onmatch="include"/>
+    <FileBlockShredding onmatch="include"/>
+    <FileExecutableDetected onmatch="include"/>
+  </EventFiltering>
+</Sysmon>

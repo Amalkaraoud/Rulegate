@@ -1,0 +1,29 @@
+# Example pilot manifest for `python -m rulegate size --pilot <file>` (protocol 6.1).
+# Copy it to pilot.yaml, fill in real values, and keep the exports under data/pilot/
+# (ignored by Git). Host names are the pseudonyms produced by `rulegate export`.
+#
+# The dev/test split is decided before the pilot and must match the corpus manifest.
+# The size command only counts eligible events; it never runs a rule.
+
+data_dir: data/pilot
+hosts:
+  - host: host-0f3a9c2b1d7e
+    split: dev
+    file: host-0f3a9c2b1d7e.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    hours: 24
+  - host: host-5b81e04c9a62
+    split: dev
+    file: host-5b81e04c9a62.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    hours: 24
+  - host: host-c27d6f18e3b0
+    split: test
+    file: host-c27d6f18e3b0.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    hours: 24
+  - host: host-9e4a03b75fd1
+    split: test
+    file: host-9e4a03b75fd1.jsonl
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    hours: 24
