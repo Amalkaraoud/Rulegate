@@ -15,7 +15,7 @@ fait pour être lu par une intégration continue ; ce dépôt n'en configure pas
   français, [sous-titres .srt](presentation/RuleGate-demo-fr.srt). La vidéo n'est pas intégrée à
   cette page : le lien ouvre le fichier du dépôt.
 - [Télécharger la présentation PowerPoint](presentation/RuleGate-presentation-fr.pptx) :
-  7 diapositives, notes de l'orateur pour 5 minutes.
+  une diapositive de titre et 7 diapositives, notes de l'orateur pour 5 minutes.
 - [Reproduire la démo](docs/DEMO.md) : les commandes PowerShell exactes, en 5 minutes.
 
 La question : comment savoir si une modification de règle Sigma fait perdre une détection qui
