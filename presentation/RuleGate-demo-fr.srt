@@ -1,0 +1,174 @@
+1
+00:00:00,800 --> 00:00:08,179
+RuleGate. Comment savoir si une modification de règle Sigma fait perdre une détection qui
+fonctionnait hier ?
+
+2
+00:00:08,879 --> 00:00:13,659
+Réponse en moins de cinq minutes, avec une vraie exécution du logiciel.
+
+3
+00:00:14,159 --> 00:00:22,103
+Voici la règle bloquante du dépôt. Elle signale un processus qui ouvre LSASS avec un masque
+d'accès typique du vol d'identifiants.
+
+4
+00:00:22,203 --> 00:00:26,176
+Sa condition porte sur six valeurs de GrantedAccess.
+
+5
+00:00:26,576 --> 00:00:33,816
+Retirer une seule valeur, par exemple pour réduire le bruit, laisse un YAML valide et une règle
+Sigma valide.
+
+6
+00:00:33,916 --> 00:00:40,681
+Aucune erreur de syntaxe ne prévient l'analyste. Pourtant, une détection peut disparaître en
+silence.
+
+7
+00:00:41,381 --> 00:00:44,144
+L'architecture suit deux parcours.
+
+8
+00:00:44,444 --> 00:00:54,514
+Premier parcours, les règles : pySigma convertit les fichiers Sigma de rules/rulegate et
+rules/sigmahq, avec le pipeline Sysmon, en requêtes SQL pour SQLite.
+
+9
+00:00:54,814 --> 00:01:05,401
+Second parcours, les événements : trois jeux d'attaque OTRF, des enregistrements publics
+d'événements Windows dont Sysmon, épinglés par commit et par SHA-256.
+
+10
+00:01:05,501 --> 00:01:11,785
+La commande fetch les copie dans un cache local, puis ils sont chargés dans une base SQLite en
+mémoire.
+
+11
+00:01:12,085 --> 00:01:19,892
+Les deux parcours se rejoignent dans rulegate evaluate : chaque alerte est comparée aux
+événements d'attaque attendus, décrits dans le manifeste.
+
+12
+00:01:19,992 --> 00:01:26,560
+Le rappel de chaque règle est comparé au seuil de rulegate.yaml, ce qui produit un rapport et un
+code de sortie.
+
+13
+00:01:26,860 --> 00:01:36,244
+RuleGate ne déploie pas Sysmon : pour le corpus bénin, Sysmon a été installé à la main sur les
+machines du laboratoire, et ce corpus n'intervient pas dans cette démo.
+
+14
+00:01:36,944 --> 00:01:42,813
+Passons à l'exécution réelle, sur ce PC, en suivant le guide docs/DEMO.md.
+
+15
+00:01:43,113 --> 00:01:48,699
+Première étape : l'évaluation de référence, avec la règle telle qu'elle est suivie dans Git.
+
+16
+00:01:48,799 --> 00:01:51,312
+Le code de sortie vaut 0.
+
+17
+00:01:52,212 --> 00:01:56,924
+Le seuil de rappel est de 85 % dans rulegate.yaml.
+
+18
+00:01:57,824 --> 00:02:03,666
+La règle bloquante détecte les trois scénarios OTRF : 3/3, verdict PASS.
+
+19
+00:02:04,766 --> 00:02:08,834
+Le rapport conclut « Gate: PASS », code de sortie 0.
+
+20
+00:02:09,934 --> 00:02:17,959
+Les règles de référence SigmaHQ échouent sur le rappel, mais ne décident pas du code : seules les
+règles de rules/rulegate sont bloquantes.
+
+21
+00:02:18,859 --> 00:02:24,756
+Deuxième étape : on modifie une copie temporaire de la règle, jamais le fichier suivi par Git.
+
+22
+00:02:25,056 --> 00:02:29,663
+On retire une seule ligne : la valeur 0x1010.
+
+23
+00:02:30,563 --> 00:02:38,500
+Le diff le confirme : une seule différence, la ligne 0x1010, présente dans la règle suivie et absente
+de la copie.
+
+24
+00:02:41,600 --> 00:02:46,299
+La règle suivie par Git reste intacte : git diff renvoie le code 0.
+
+25
+00:02:47,399 --> 00:02:52,305
+On relance exactement la même évaluation, en pointant vers la copie modifiée.
+
+26
+00:02:52,605 --> 00:02:55,327
+Le code de sortie vaut maintenant 1.
+
+27
+00:02:56,227 --> 00:03:02,270
+Avant, les trois scénarios étaient détectés. Après, Empire Mimikatz n'est plus détecté.
+
+28
+00:03:03,570 --> 00:03:12,207
+Le rappel passe de 3/3 à 2/3, soit 66,7 %, sous le seuil de 85 % : verdict FAIL.
+
+29
+00:03:14,307 --> 00:03:18,174
+Le rapport conclut « Gate: FAIL », code de sortie 1.
+
+30
+00:03:21,274 --> 00:03:29,193
+Ce code de sortie peut être exploité par une automatisation, par exemple une étape d'intégration
+continue qui refuse la modification.
+
+31
+00:03:29,493 --> 00:03:35,841
+Ce dépôt ne contient pas encore une telle intégration : c'est l'usage prévu, pas un dispositif
+déployé.
+
+32
+00:03:36,541 --> 00:03:39,552
+Pour finir, trois résultats distincts.
+
+33
+00:03:39,852 --> 00:03:47,153
+Un : les tests logiciels. 152 tests réussis, sur des fixtures synthétiques et le cache OTRF.
+
+34
+00:03:47,853 --> 00:03:56,200
+Deux : le rappel. 3/3, uniquement sur ces trois scénarios OTRF ; ce n'est pas une promesse de
+détection universelle.
+
+35
+00:03:56,900 --> 00:04:09,217
+Trois : les faux positifs. La collecte exploratoire a donné 11 399 événements bruts, 5 510 après
+nettoyage et 2 478 dans le lot de test.
+
+36
+00:04:09,717 --> 00:04:16,829
+Le protocole en exige au moins 15 000 : le verdict reste INCONCLUSIVE, et aucun taux de faux
+positifs n'est mesuré.
+
+37
+00:04:17,529 --> 00:04:24,964
+Le lot de test reste scellé : la commande size a seulement compté les événements, et l'évaluation
+de la démo tourne sans corpus bénin.
+
+38
+00:04:25,864 --> 00:04:30,840
+Pour reproduire la démonstration, suivez le guide docs/DEMO.md.
+
+39
+00:04:31,340 --> 00:04:37,989
+Avec RuleGate, une modification qui fait perdre une détection se voit dans le verdict et dans le
+code de sortie.
