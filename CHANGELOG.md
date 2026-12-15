@@ -61,6 +61,11 @@ All notable changes are listed here. Dates are in UTC.
 - docs/research/SYSMON_EID1_STUDY.md and `tools/event_inventory.py`: an EID 1 gate is postponed.
   The public data gives labelled EID 1 evidence in 5 held-out clusters; recall PASS needs 19.
 
+### Fixed
+
+- `tools/benign_breakdown.py` outside a Git work tree printed a traceback; it now reports the
+  error and exits 2.
+
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 
 Reliability patch. Each defect below was reproduced on 0.3.0 before being fixed, and has

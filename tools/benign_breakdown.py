@@ -22,7 +22,7 @@ import yaml
 
 from rulegate.corpora import iter_prepared, load_public_manifest, prepared_paths
 from rulegate.engine import load_events, run_rule
-from rulegate.gate import read_rule_at_ref
+from rulegate.gate import GateError, read_rule_at_ref
 
 
 def process(event: dict[str, Any]) -> str:
@@ -78,7 +78,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", help="also write the counts to this file")
     args = parser.parse_args(argv)
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
-    text = read_rule_at_ref(args.baseline_ref, Path(args.rule))
+    try:
+        text = read_rule_at_ref(args.baseline_ref, Path(args.rule))
+    except GateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if text is None:
         print(f"error: {args.rule} does not exist at {args.baseline_ref}", file=sys.stderr)
         return 2

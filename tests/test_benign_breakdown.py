@@ -28,6 +28,7 @@ def test_render_traces_a_total_to_its_processes():
     assert "| 1 other processes | 1 | 1 | +0 | |" in text
 
 
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="needs the repository's Git history")
 def test_missing_baseline_is_an_error(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(ROOT)
     assert bb.main(["--baseline-ref", "HEAD", "--rule", "rules/no-such-rule.yml"]) == 2
@@ -44,3 +45,11 @@ def test_public_breakdown_matches_the_published_totals(monkeypatch):
     result = bb.breakdown(cfg, rule, rule)
     assert {s: (d["events"], sum(d["candidate"].values())) for s, d in result.items()} == {
         "dev": (236, 26), "test": (7401, 6261)}
+
+
+def test_outside_a_git_work_tree_is_an_error_not_a_crash(tmp_path, monkeypatch, capsys):
+    # Found by running the suite on an extracted copy: GateError escaped as a traceback.
+    monkeypatch.chdir(tmp_path)
+    assert bb.main(["--config", str(ROOT / "rulegate.yaml"), "--baseline-ref", "HEAD",
+                    "--rule", "rules/x.yml"]) == 2
+    assert "not a Git work tree" in capsys.readouterr().err
