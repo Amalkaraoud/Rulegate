@@ -214,6 +214,10 @@ evtx-baseline host. RuleGate therefore:
 
 Corpora are never pooled to reach `N_min`; each corpus gets its own line in the report.
 
+Since 0.4 a manifest that declares `validated_benign` must name a human review record whose
+SHA-256 matches, or the run stops with ERROR; RuleGate never promotes `presumed_benign` data by
+itself ([BENIGN_CORPUS_PROTOCOL.md](BENIGN_CORPUS_PROTOCOL.md)).
+
 ### 5.5 What the public data supports today (measured)
 
 On NextronSystems evtx-baseline (presumed benign, 7 hosts, 7,637 eligible events, about 46

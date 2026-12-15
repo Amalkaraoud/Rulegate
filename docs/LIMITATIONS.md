@@ -4,7 +4,9 @@
   labels and field validation. Other techniques need their own scenarios and labels.
 - **No validated benign data.** The public benign corpus (EVTX baseline) is `presumed_benign`:
   RuleGate can report its alert counts but never a false-positive PASS on it. It is also
-  dominated by a few noisy tools (Process Explorer, an antivirus installer) on 7 hosts.
+  dominated by a few noisy tools (Process Explorer, an antivirus installer) on 7 hosts. No
+  corpus has yet been reviewed under docs/BENIGN_CORPUS_PROTOCOL.md, and RuleGate checks that a
+  review record exists and is unchanged, not that the review was done well.
 - **Few independent clusters.** 16 held-out scenarios come from 9 clusters. With so few clusters,
   even 9/9 detected gives a 95 % lower bound of 0.717, so a recall PASS at 0.85 is out of reach
   on this data. More clusters, not more scenarios from the same lab, would narrow the bound.

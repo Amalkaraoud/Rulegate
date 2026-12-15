@@ -22,6 +22,10 @@ All notable changes are listed here. Dates are in UTC.
 - **Missing evidence is never a PASS.** `must_not_alert` with no labelled background event and
   regression with no applicable scenario are INCONCLUSIVE (0.3: PASS). Recall with no labelled
   public scenario is INCONCLUSIVE (0.3: ERROR).
+- **`validated_benign` needs evidence.** A public or JSON-lines manifest that declares
+  `validated_benign` must carry a `validation` block (reviewer, date, method, review record and
+  its SHA-256); otherwise the run stops with ERROR. In 0.3 one manifest line was enough for a
+  false-positive PASS. The lab corpus is unchanged.
 
 ### Added
 
@@ -48,6 +52,8 @@ All notable changes are listed here. Dates are in UTC.
   branch per scenario (PASS, lost detection, syntax error, new rule, noise under each policy,
   deletion, disabling rename, gate relaxed in the same change), gated by `rulegate ci` with
   Markdown, JSON, HTML, SARIF and summary reports, and a check of every expected verdict.
+- docs/BENIGN_CORPUS_PROTOCOL.md: independence, review method, record template, data handling
+  and the open dual-use decision for the next benign corpus.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 

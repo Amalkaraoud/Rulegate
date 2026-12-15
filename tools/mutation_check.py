@@ -156,6 +156,9 @@ MUTANTS = (
     Mutant("scenarios without expected events count as misses (v0.4)", "src/rulegate/gate.py",
            '    return int(row.get("expected_events", 0)) > 0', "    return True",
            ("tests/test_decision_policy.py",)),
+    Mutant("one manifest line promotes a corpus to validated_benign (v0.4)", "src/rulegate/corpora.py",
+           '    if category == "validated_benign":\n        check_validation(data, path)\n    corpus = ',
+           "    corpus = ", ("tests/test_corpora.py",)),
 )
 
 

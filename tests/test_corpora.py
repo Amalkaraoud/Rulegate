@@ -180,8 +180,47 @@ def _jsonl_manifest(tmp_path, files, category="validated_benign"):
         entries.append({"file": name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "host": host,
                         "hours": 12, "split": split})
     path = tmp_path / "jsonl.yaml"
-    path.write_text(yaml.safe_dump({"name": "lab2", "category": category, "files": entries}), encoding="utf-8")
+    data = {"name": "lab2", "category": category, "files": entries}
+    if category == "validated_benign":  # since 0.4 a validated corpus names its review record
+        data["validation"] = _validation(tmp_path)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path
+
+
+def _validation(folder, text="Reviewed every alert of hosts h1 and h2: no attack activity.\n"):
+    record = folder / "review.md"
+    record.write_text(text, encoding="utf-8")
+    return {"by": "Reviewer One (fictitious)", "date": "2026-12-15", "method": "manual review of every alert",
+            "record": "review.md", "record_sha256": hashlib.sha256(record.read_bytes()).hexdigest()}
+
+
+def test_validated_benign_needs_a_review_record(tmp_path):
+    # v0.4: one line `category: validated_benign` promoted a presumed-benign corpus with no evidence.
+    path = _jsonl_manifest(tmp_path, [("a.jsonl", [_event(1)], "test", "h")])
+    data = yaml.safe_load(path.read_text())
+    assert load_jsonl_corpus(path, DENOM, "test").category == "validated_benign"
+    for change, error, message in [
+        ({"validation": None}, DatasetError, "needs a validation record"),
+        ({"validation": {**data["validation"], "by": ""}}, DatasetError, "validation.by"),
+        ({"validation": {**data["validation"], "date": "yesterday"}}, DatasetError, "validation.date"),
+        ({"validation": {**data["validation"], "record": "../outside.md"}}, DatasetError, "validation.record"),
+        ({"validation": {**data["validation"], "record": "absent.md"}}, DatasetError, "not found"),
+        ({"validation": {**data["validation"], "record_sha256": "0" * 64}}, DatasetIntegrityError, "SHA-256"),
+    ]:
+        path.write_text(yaml.safe_dump({**data, **change}), encoding="utf-8")
+        with pytest.raises(error, match=message):
+            load_jsonl_corpus(path, DENOM, "test")
+
+
+def test_public_manifest_validated_benign_needs_a_review_record(tmp_path):
+    data = {"category": "validated_benign", "base_url": "https://example.org/r", "member": MEMBER,
+            "assets": [{"id": "a", "file": "a.tgz", "sha256": "a" * 64, "split": "test"}]}
+    path = tmp_path / "public.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(DatasetError, match="needs a validation record"):
+        load_public_manifest(path)
+    path.write_text(yaml.safe_dump({**data, "validation": _validation(tmp_path)}), encoding="utf-8")
+    assert load_public_manifest(path).category == "validated_benign"
 
 
 def test_jsonl_corpus(tmp_path):

@@ -213,6 +213,8 @@ output folder, the demo files are byte-identical across runs and across Python 3
 - [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 - [docs/BENIGN_PROTOCOL.md](docs/BENIGN_PROTOCOL.md) and [lab/README.md](lab/README.md): the
   protocol and lab scripts for collecting validated benign data (not run by this project).
+- [docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md): how an independent benign
+  corpus earns `validated_benign` (review record checked by RuleGate, no automatic promotion).
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 The French video, slides and [docs/DEMO.md](docs/DEMO.md) in `presentation/` describe the

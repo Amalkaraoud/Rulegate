@@ -9,7 +9,9 @@ files, which are small; the large archives can be deleted after preparation.
 
 The category of a public corpus is declared in its manifest and is normally
 ``presumed_benign``: curated by a third party, not validated by the user. RuleGate never
-returns PASS on presumed-benign data (docs/METHODOLOGY.md 5.4).
+returns PASS on presumed-benign data (docs/METHODOLOGY.md 5.4). A manifest that declares
+``validated_benign`` must name its human review record (``validation``, checked against its
+SHA-256): one line in a manifest is not evidence (docs/BENIGN_CORPUS_PROTOCOL.md).
 """
 
 from __future__ import annotations
@@ -68,6 +70,38 @@ class PublicManifest:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
+def check_validation(data: dict[str, Any], manifest_path: str | Path) -> dict[str, str]:
+    """The human review record that a ``validated_benign`` manifest must name (since 0.4).
+
+    ``validation`` holds ``by`` (who reviewed), ``date`` (YYYY-MM-DD), ``method`` (how) and
+    ``record``, a file beside the manifest whose SHA-256 is ``record_sha256``. RuleGate checks
+    that the record exists and is unchanged; it cannot check that the review was done well.
+    """
+    where = f"{manifest_path}: category validated_benign"
+    block = data.get("validation")
+    if not isinstance(block, dict):
+        raise DatasetError(f"{where} needs a validation record (by, date, method, record, record_sha256); "
+                           "without one, declare presumed_benign")
+    for key in ("by", "date", "method", "record", "record_sha256"):
+        if not str(block.get(key) or "").strip():
+            raise DatasetError(f"{where}: validation.{key} is missing or empty")
+    try:
+        dt.date.fromisoformat(str(block["date"]))
+    except ValueError:
+        raise DatasetError(f"{where}: validation.date must be YYYY-MM-DD, got {block['date']!r}") from None
+    folder = Path(manifest_path).resolve().parent
+    record = (folder / str(block["record"])).resolve()
+    if not record.is_relative_to(folder):
+        raise DatasetError(f"{where}: validation.record must stay beside the manifest, got {block['record']!r}")
+    if not record.is_file():
+        raise DatasetError(f"{where}: validation record {block['record']} not found")
+    actual = sha256_file(record)
+    if actual != str(block["record_sha256"]).lower():
+        raise DatasetIntegrityError(f"{where}: validation record {block['record']} does not match its "
+                                    f"SHA-256 (expected {block['record_sha256']}, got {actual})")
+    return {key: str(block[key]) for key in ("by", "date", "method", "record")} | {"record_sha256": actual}
+
+
 def load_public_manifest(path: str | Path) -> PublicManifest:
     data = load_yaml_file(path)
     if not isinstance(data, dict) or not data.get("assets"):
@@ -75,6 +109,8 @@ def load_public_manifest(path: str | Path) -> PublicManifest:
     category = data.get("category")
     if category not in CATEGORIES:
         raise DatasetError(f"{path}: category must be one of {CATEGORIES}, got {category!r}")
+    if category == "validated_benign":
+        check_validation(data, path)
     base_url = str(data.get("base_url", ""))
     if not base_url.startswith(("https://", "file://")):
         raise DatasetError(f"{path}: base_url must use https (or file:// for a local mirror)")
@@ -99,7 +135,7 @@ def load_public_manifest(path: str | Path) -> PublicManifest:
             raise DatasetError(f"{ident}: file must be a plain file name")
         assets.append(Asset(ident, file_name, base_url + file_name, sha, str(entry.get("host", ident)),
                             entry["split"], member, int(entry["size"]) if "size" in entry else None))
-    meta = {k: data[k] for k in ("source", "source_url", "license", "release", "commit", "notes")
+    meta = {k: data[k] for k in ("source", "source_url", "license", "release", "commit", "notes", "validation")
             if k in data}
     return PublicManifest(Path(path).as_posix(), str(data.get("source", "")), str(data.get("license", "")),
                           category, assets, meta)
@@ -354,6 +390,8 @@ def load_jsonl_corpus(manifest_path: str | Path, denom: Denominator, split: str 
     category = data.get("category")
     if category not in JSONL_CATEGORIES:
         raise DatasetError(f"{path}: category must be one of {JSONL_CATEGORIES}, got {category!r}")
+    if category == "validated_benign":
+        check_validation(data, path)
     corpus = BenignCorpus(str(data.get("name") or path.stem), category, split, str(data.get("source", "")),
                           str(data.get("license", "")))
     digest = hashlib.sha256()
