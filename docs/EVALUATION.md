@@ -57,6 +57,13 @@ SOURCE_DATE_EPOCH=1797336000 rulegate compare \
 `HEAD` was commit 543afb4, which holds the v0.2 rule; once the revision is committed, reproduce with `--baseline-ref 543afb4`. The reports are committed in
 `docs/evaluation/2026-12-15-lsass-revision/` (Markdown, JSON, HTML, SARIF).
 
+Reproduced the same day on Windows 11 with Python 3.12, from freshly downloaded data and with
+`--baseline-ref 543afb4`: same verdict, digests and measurements. The HTML and SARIF reports
+are byte-identical to the committed ones. The JSON differs in two places only: the baseline
+source label (`543afb4:` instead of `HEAD:`) and the last digit of one floating-point bound
+(cluster lower bound 0.5708644529685658 instead of 0.5708644529685656), a rounding difference
+between platforms that the rendered reports do not show.
+
 | Check | Gating | Verdict | Measurement |
 |---|---|---|---|
 | Rule validity | yes | PASS | |

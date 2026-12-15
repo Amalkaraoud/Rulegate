@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Dates are in UTC.
 
-## 0.3.0 (unreleased, prepared 2026-12-15)
+## 0.3.0 (2026-12-15)
 
 Follow-up of the technical audit of commit 543afb4 (see docs/AUDIT_FOLLOWUP.md).
 
@@ -56,6 +56,9 @@ Follow-up of the technical audit of commit 543afb4 (see docs/AUDIT_FOLLOWUP.md).
 - Downloads stop at the size limit even without `Content-Length`, and only `https://` and
   `file://` are opened.
 - A Git revision starting with `-` is refused before `git` runs.
+- Windows: `--baseline-ref` and `ci` work in a repository whose path has non-ASCII characters
+  (Git output is decoded as UTF-8, not with the locale code page), and a rule checked out with
+  CRLF line endings has the same text and digest as on Linux.
 
 ## 0.2.0 (2026-12-14)
 

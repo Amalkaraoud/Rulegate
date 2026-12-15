@@ -22,12 +22,17 @@
 - **Sigma subset.** Rules run through the pySigma SQLite backend. Correlation rules, aggregations
   and backend-specific modifiers are not evaluated. Results describe the rule's logic on Sysmon
   fields, not the behaviour of a given SIEM.
-- **The GitHub workflow has not run on GitHub.** It is written, linted (`actionlint`, `zizmor`)
-  and simulated locally. The composite action uses bash and POSIX paths: it supports Linux and
-  macOS runners, not Windows runners. The project workflow runs the tests on Windows, but only
-  once it runs on GitHub.
-- **Windows.** Tests use portable paths and cover paths with spaces, but in this version the suite
-  has been run on Linux only.
+- **The composite action has not gated a real detection repository.** The project workflow
+  (`.github/workflows/ci.yml`) runs on GitHub; the composite action (`action.yml`) and the example
+  pull-request workflow are linted (`actionlint`, `zizmor`) and simulated locally only. The
+  composite action uses bash and POSIX paths: it supports Linux and macOS runners, not Windows
+  runners.
+- **Windows.** The suite has been run on Linux and on Windows 11 (Python 3.12, paths with a
+  space and an accent). Two Windows-only problems found that way are fixed and tested: Git output
+  decoded with the locale code page, and rule digests changed by CRLF checkouts.
+- **Floating-point output.** JSON reports print bounds at full precision, so the last digit can
+  differ between platforms (seen once: a cluster bound differing in the 16th decimal between Linux
+  and Windows). The Markdown, HTML and SARIF reports round these values and were byte-identical.
 - **Zip archives** are decompressed as a stream without a decompressed-size limit; they are pinned by
   SHA-256 (see THREAT_MODEL.md).
 - **Memory.** Each scenario's events are loaded into an in-memory SQLite table. A `compare` over
