@@ -1,0 +1,144 @@
+# HELD-OUT scenarios: EVTX-ATTACK-SAMPLES by Samir Bousseaden.
+#
+# Licence GPL-3.0. RuleGate never redistributes these files: they are downloaded
+# at runtime by the user from the pinned commit and checked against their SHA-256.
+#
+# Ground truth comes from the file names and folder names chosen by the author
+# (technique and tool), checked against the events by hand. It is weaker than
+# OTRF's metadata; each label_source says what it rests on.
+# Written before any v0.3 rule change. Do not inspect while tuning a rule.
+#
+# Not included (see docs/research/DATASETS.md section 2.3): the Meterpreter
+# hashdump sample (SAM hashes, T1003.002), the mixed Atomic Red Team run
+# (PanacheSysmon), and samples with no eligible Sysmon EID 10 event.
+
+source: EVTX-ATTACK-SAMPLES
+source_url: https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES
+license: GPL-3.0
+redistribution: not by RuleGate; runtime download only
+commit: 4ceed2f4706daf601c212a8f91c113dd85349a2c
+base_url: https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/
+split: heldout
+environment: several author lab machines (2019-2021)
+
+scenarios:
+  - id: eas-mimikatz-sekurlsa-logonpasswords
+    path: Credential Access/sysmon_10_lsass_mimikatz_sekurlsa_logonpasswords.evtx
+    file: eas-mimikatz-sekurlsa-logonpasswords.evtx
+    sha256: 9a1689574ed08c1fb18e7ff3f3bed612109aedcb7bf8efbf3537d756e669e96f
+    source_type: public_attack
+    technique: T1003.001
+    title: Mimikatz sekurlsa::logonpasswords
+    cluster: eas/PC04
+    label_source: file name (mimikatz sekurlsa logonpasswords)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\mimikatz.exe'
+
+  - id: eas-procdump-taskmgr-memdump
+    path: Credential Access/sysmon_10_11_lsass_memdump.evtx
+    file: eas-procdump-taskmgr-memdump.evtx
+    sha256: 915f0859251552b6c33efc32f6184d2c25419c5859852124a7f14ed6ec1a3723
+    source_type: public_attack
+    technique: T1003.001
+    title: LSASS memory dump with procdump and Task Manager
+    cluster: eas/PC04
+    label_source: file name (lsass memdump, Sysmon 10 and 11 = access and dump file creation)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: ['\procdump.exe', '\taskmgr.exe']
+
+  - id: eas-dumpert-andrewspecial
+    path: Credential Access/sysmon_10_11_outlfank_dumpert_and_andrewspecial_memdump.evtx
+    file: eas-dumpert-andrewspecial.evtx
+    sha256: f0d11bf8e186947aaf64c3a57debb1b665f518e2dab13acdaafb30c7e8d262af
+    source_type: public_attack
+    technique: T1003.001
+    title: Outflank Dumpert and AndrewSpecial LSASS dumps
+    cluster: eas/alice.insecurebank.local
+    label_source: file name (outflank dumpert and andrewspecial memdump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: ['\Outflank-Dumpert.exe', '\AndrewSpecial.exe']
+    ambiguous:
+      - SourceImage|endswith: '\rundll32.exe'
+
+  - id: eas-procdump-process-reflection
+    path: Credential Access/sysmon_2x10_lsass_with_different_pid_RtlCreateProcessReflection.evtx
+    file: eas-procdump-process-reflection.evtx
+    sha256: 7d160c1b636f8eb3642e9c2c15c941c136d9ecbf19116b18b19f981324d44e00
+    source_type: public_attack
+    technique: T1003.001
+    title: procdump LSASS dump through RtlCreateProcessReflection (clone)
+    cluster: eas/LAPTOP-JU4M3I0E
+    label_source: file name (lsass with different pid, RtlCreateProcessReflection)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: ['\procdump.exe', '\procdump64.exe']
+
+  - id: eas-invoke-mimikatz-github
+    path: Credential Access/sysmon_3_10_Invoke-Mimikatz_hosted_Github.evtx
+    file: eas-invoke-mimikatz-github.evtx
+    sha256: 59c28ff11e4b9b329ee6b0859a5514f772913e95ef9ba8f94c46e02c4d78be17
+    source_type: public_attack
+    technique: T1003.001
+    title: Invoke-Mimikatz loaded from GitHub
+    cluster: eas/IEWIN7
+    label_source: file name (Invoke-Mimikatz hosted on GitHub)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\powershell.exe'
+
+  - id: eas-babyshark-mimikatz-powershell
+    path: Credential Access/babyshark_mimikatz_powershell.evtx
+    file: eas-babyshark-mimikatz-powershell.evtx
+    sha256: 3747c33a60a32142bf4e30bf023f155b2c0d6e7a018bce8b7bafbd5aa7ec109c
+    source_type: public_attack
+    technique: T1003.001
+    title: BabyShark-style Mimikatz through PowerShell
+    cluster: eas/IEWIN7
+    label_source: file name (babyshark mimikatz powershell)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\powershell.exe'
+
+  - id: eas-malseclogon
+    path: Credential Access/tutto_malseclogon.evtx
+    file: eas-malseclogon.evtx
+    sha256: 7f8651fa3ed49bb02a0760e3b4124e08aa0579d580395ea1b1c8c24332fce092
+    source_type: public_attack
+    technique: T1003.001
+    title: MalSeclogon LSASS handle abuse
+    cluster: eas/MSEDGEWIN10
+    label_source: file name (MalSeclogon)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\MalSeclogon.exe'
+
+  - id: eas-ppldump-knowndll-hijack
+    path: Credential Access/ppl_bypass_ppldump_knowdll_hijack_sysmon_security.evtx
+    file: eas-ppldump-knowndll-hijack.evtx
+    sha256: 9ac47a1ab7ac5e899dede49a4ea3512f0d3628edb9605981fe78bc0aec6f296f
+    source_type: public_attack
+    technique: T1003.001
+    title: PPLdump bypass of LSASS protection (KnownDlls hijack)
+    cluster: eas/MSEDGEWIN10
+    label_source: file name (ppl bypass ppldump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\PPLdump.exe'
+    ambiguous:
+      - SourceImage|endswith: '\services.exe'
+
+  - id: eas-byovd-zam64-ppldump
+    path: Defense Evasion/DE_BYOV_Zam64_CA_Memdump_sysmon_7_10.evtx
+    file: eas-byovd-zam64-ppldump.evtx
+    sha256: 329b2a8c70d43789e03bad581e971c4f84aeb2852c5a7c960fa57454225e5199
+    source_type: public_attack
+    technique: T1003.001
+    title: LSASS dump after a bring-your-own-vulnerable-driver bypass (Zemana ZAM64)
+    cluster: eas/MSEDGEWIN10
+    label_source: file name (BYOV Zam64, credential access memdump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\ppldump.exe'

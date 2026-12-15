@@ -6,15 +6,31 @@
 # Expected events are described by field criteria (Sigma-style, case-insensitive),
 # never by line numbers. A scenario counts as detected when a rule alerts on at
 # least one event that matches every criterion of one `expected` entry.
+#
+# Split: dev. These files may be inspected while a rule is tuned. The held-out
+# scenarios are in heldout_*.yaml and are judged only after the rule is frozen.
+# All four runs come from one lab host (WORKSTATION5, theshire.local), so they form a
+# single cluster: four scenarios, one independent environment (docs/METHODOLOGY.md 4.3).
+#
+# must_not_alert: background LSASS accesses by svchost.exe with query-only masks,
+# present in these files and unrelated to the attack. ambiguous: low-privilege
+# accesses by the attacker's own tool that are not the dumping step.
 
 source: OTRF Security-Datasets
 source_url: https://github.com/OTRF/Security-Datasets
 license: MIT (per the repository LICENSE file, Copyright (c) 2021 Open Threat Research Forge)
 commit: d9d40ef123d2c87d5d3df28c96bcab4f0faccc87
 base_url: https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/
+split: dev
+
+defaults:
+  must_not_alert:
+    - SourceImage|endswith: '\svchost.exe'
+      GrantedAccess: ['0x1000', '0x2000', '0x3000']
 
 scenarios:
   - id: otrf-empire-mimikatz-logonpasswords
+    cluster: theshire/WORKSTATION5
     file: empire_mimikatz_logonpasswords.zip
     sha256: bb4c057b62d781be5426e011872ba1a15070c07afbb24848a14458f4b22b06fb
     source_type: public_attack
@@ -31,6 +47,7 @@ scenarios:
         GrantedAccess: '0x1010'
 
   - id: otrf-cmd-lsass-dumpert-syscalls
+    cluster: theshire/WORKSTATION5
     file: cmd_lsass_memory_dumpert_syscalls.zip
     sha256: a28dbf708685a80edfb0b3d2a00c9bf196dd394fc1d61a933878841f4872a7ed
     source_type: public_attack
@@ -47,6 +64,7 @@ scenarios:
         GrantedAccess: '0x1fffff'
 
   - id: otrf-rdp-taskmanager-lsass-dump
+    cluster: theshire/WORKSTATION5
     file: rdp_interactive_taskmanager_lsass_dump.zip
     sha256: a7761e64c891162e949afebf367084a6dddd2f3dac7b91bce870fcf9f6206fba
     source_type: public_attack
@@ -61,3 +79,23 @@ scenarios:
         SourceImage|endswith: '\taskmgr.exe'
         TargetImage|endswith: '\lsass.exe'
         GrantedAccess: '0x1fffff'
+    ambiguous:
+      - SourceImage|endswith: '\taskmgr.exe'
+        GrantedAccess: ['0x1000', '0x1400', '0x1410']
+
+  - id: otrf-psh-lsass-comsvcs-minidump
+    cluster: theshire/WORKSTATION5
+    file: psh_lsass_memory_dump_comsvcs.zip
+    sha256: 0af9e920220d746432f0972be83ad057629695540aecd68c15869d190786e1ae
+    source_type: public_attack
+    technique: T1003.001
+    title: LSASS memory dump with comsvcs.dll MiniDump via rundll32 (PowerShell)
+    otrf_id: SDWIN-201018195009
+    author: Roberto Rodriguez (@Cyb3rWard0g)
+    license: MIT
+    label_source: dataset name (comsvcs MiniDump); the only LSASS accesses are by rundll32.exe
+    expected:
+      - EventID: 10
+        Channel: Microsoft-Windows-Sysmon/Operational
+        SourceImage|endswith: '\rundll32.exe'
+        TargetImage|endswith: '\lsass.exe'

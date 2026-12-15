@@ -1,0 +1,139 @@
+# HELD-OUT scenarios: OTRF Security-Datasets compound "LSASS campaigns" 01-07.
+#
+# Held-out means: these files must not be inspected while a rule is being tuned.
+# They are judged only after the candidate rule is frozen. This manifest was
+# written before any v0.3 rule change.
+#
+# Ground truth comes from the dataset's own documentation
+# (datasets/compound/_metadata/LSASS_campaign_0N.yaml at the pinned commit):
+# the tool or the process the operator used to read LSASS memory. It was not
+# derived from any RuleGate or SigmaHQ rule.
+#
+# Labels:
+#   expected        events produced by the documented dumping process (scenario detected
+#                   if at least one alert falls on one of them)
+#   must_not_alert  background activity of well-known components, unrelated to the attack
+#   ambiguous       attacker activity that is not the behaviour under test (discovery);
+#                   reported, never scored
+#
+# Clusters: campaigns 01, 05, 06 and 07 ran on the same host (MKT01). Scenarios in one
+# cluster are not independent evidence (docs/METHODOLOGY.md section 4.3).
+
+source: OTRF Security-Datasets
+source_url: https://github.com/OTRF/Security-Datasets
+license: MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)
+redistribution: allowed with notice; RuleGate downloads at runtime and does not commit the data
+commit: d9d40ef123d2c87d5d3df28c96bcab4f0faccc87
+base_url: https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/
+split: heldout
+environment: pandalab.com VirtualBox lab, Windows 10, Metasploit (2023)
+
+defaults:
+  must_not_alert:
+    - SourceImage|endswith: '\VBoxService.exe'
+      GrantedAccess: '0x1400'
+    - SourceImage|endswith: '\svchost.exe'
+      GrantedAccess: ['0x1000', '0x2000']
+
+scenarios:
+  - id: otrf-lsass-campaign-01-kiwi-logonpasswords
+    path: LSASS_campaign_01/metasploit_logonpasswords_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-01.zip
+    sha256: 79045fcc5a8689efed8db4911cadc11b554ef8b0bed1428ee490bb8c3f2578e6
+    source_type: public_attack
+    technique: T1003.001
+    title: Meterpreter kiwi sekurlsa::logonpasswords after migrating into svchost PID 1400
+    cluster: pandalab/MKT01
+    label_source: _metadata/LSASS_campaign_01.yaml (adversary_view, "migrate 1400" then kiwi_cmd)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\svchost.exe'
+        SourceProcessId: 1400
+    ambiguous:
+      - SourceImage|endswith: '\winx64_payload.exe'
+      - SourceImage|endswith: '\tasklist.exe'
+      - SourceImage|endswith: '\wmiprvse.exe'
+
+  - id: otrf-lsass-campaign-02-procdump
+    path: LSASS_campaign_02/metasploit_procdump_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-02.zip
+    sha256: 2b32f11b1465f49df8bb4040652b001e4bb8a92de6ae7e84c2977abe68273f04
+    source_type: public_attack
+    technique: T1003.001
+    title: Procdump full dump of LSASS executed through Meterpreter
+    cluster: pandalab/ACCT01
+    label_source: _metadata/LSASS_campaign_02.yaml (execute -f procdump.exe -ma lsass.exe)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: ['\procdump.exe', '\procdump64.exe']
+    ambiguous:
+      - SourceImage|endswith: '\wmiprvse.exe'
+
+  - id: otrf-lsass-campaign-03-comsvcs
+    path: LSASS_campaign_03/metasploit_comsvcs_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-03.zip
+    sha256: 97a834cd72b0803d544c62cc45a41b18a4cc04a605735096be4bc5dad5e9fe7b
+    source_type: public_attack
+    technique: T1003.001
+    title: rundll32 comsvcs.dll MiniDump of LSASS through the Meterpreter PowerShell extension
+    cluster: pandalab/PRD01
+    label_source: _metadata/LSASS_campaign_03.yaml (powershell_execute rundll32 comsvcs.dll MiniDump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\rundll32.exe'
+    ambiguous:
+      - SourceImage|endswith: '\winx64_payload.exe'
+      - SourceImage|endswith: '\tasklist.exe'
+      - SourceImage|endswith: '\wmiprvse.exe'
+
+  - id: otrf-lsass-campaign-04-out-minidump
+    path: LSASS_campaign_04/metasploit_out-minidump_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-04.zip
+    sha256: d6150eab4013ed0a7fc9c6b7266187214706c543c9dc3a370603f524def5de63
+    source_type: public_attack
+    technique: T1003.001
+    title: PowerSploit Out-Minidump run inside the Meterpreter payload process
+    cluster: pandalab/IT01
+    label_source: _metadata/LSASS_campaign_04.yaml (load powershell; Get-Process lsass | Out-Minidump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\winx64_payload.exe'
+
+  - id: otrf-lsass-campaign-05-sharpdump
+    path: LSASS_campaign_05/metasploit_sharpdump_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-05.zip
+    sha256: 79e347b411beefaf5c7d0c951fdcb9d308fce20f8eabe666c11fa7b6165053b8
+    source_type: public_attack
+    technique: T1003.001
+    title: SharpDump executed through Meterpreter
+    cluster: pandalab/MKT01
+    label_source: _metadata/LSASS_campaign_05.yaml (execute -f SharpDump.exe)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\SharpDump.exe'
+
+  - id: otrf-lsass-campaign-06-dumpert
+    path: LSASS_campaign_06/metasploit_outflank-dumpert_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-06.zip
+    sha256: ee996c0ddc32611c572f59a68869f7d4327aaac04a3aeee65916b7221347dc1d
+    source_type: public_attack
+    technique: T1003.001
+    title: Outflank Dumpert executed through Meterpreter
+    cluster: pandalab/MKT01
+    label_source: _metadata/LSASS_campaign_06.yaml (execute -f Outflank-Dumpert.exe)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\Outflank-Dumpert.exe'
+
+  - id: otrf-lsass-campaign-07-nanodump
+    path: LSASS_campaign_07/metasploit_nanodump_lsass_memory_dump.zip
+    file: otrf-lsass-campaign-07.zip
+    sha256: 5335635ef2bce0fb3f8704e17fb04a3be7400ac7c4bcd6ec7c14454632acaaaf
+    source_type: public_attack
+    technique: T1003.001
+    title: nanodump executed through Meterpreter
+    cluster: pandalab/MKT01
+    label_source: _metadata/LSASS_campaign_07.yaml (execute -f nanodump.x64.exe --write)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\nanodump.x64.exe'
