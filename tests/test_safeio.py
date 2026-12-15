@@ -51,6 +51,18 @@ def test_files_must_be_small_and_utf8(tmp_path):
     assert load_yaml_file(bom) == {"k": "v"}
 
 
+def test_crlf_checkout_has_the_same_text_and_digest(tmp_path):
+    # Git for Windows checks rules out with CRLF (core.autocrlf): the digest must not change
+    lf, crlf = tmp_path / "lf.yml", tmp_path / "crlf.yml"
+    lf.write_bytes(OWN_RULE.read_bytes().replace(b"\r\n", b"\n"))
+    crlf.write_bytes(lf.read_bytes().replace(b"\n", b"\r\n"))
+    assert b"\r\n" in crlf.read_bytes()
+    assert read_rule_file(crlf) == read_rule_file(lf) and "\r" not in (read_rule_file(crlf) or "")
+    a = load_rule_version("baseline", "lf.yml", read_rule_file(lf))
+    b = load_rule_version("candidate", "crlf.yml", read_rule_file(crlf))
+    assert a.usable and a.sha256 == b.sha256
+
+
 def test_a_rule_with_aliases_is_an_error_not_a_crash():
     text = OWN_RULE.read_text(encoding="utf-8") + "x-anchor: &anchor value\nx-alias: *anchor\n"
     version = load_rule_version("candidate", "rules/bomb.yml", text)

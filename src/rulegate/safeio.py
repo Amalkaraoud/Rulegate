@@ -55,12 +55,16 @@ def load_yaml_text(text: str, *, source: str = "<text>", max_bytes: int = MAX_YA
 
 
 def read_text_limited(path: str | Path, *, max_bytes: int = MAX_YAML_BYTES) -> str:
-    """Read a UTF-8 text file (BOM tolerated), refusing files above ``max_bytes``."""
+    """Read a UTF-8 text file (BOM tolerated), refusing files above ``max_bytes``.
+
+    Line endings are translated to ``\\n`` as ``Path.read_text`` does, so a rule checked out
+    with CRLF (Git's ``core.autocrlf`` on Windows) has the same text and digest as on Linux.
+    """
     p = Path(path)
     size = p.stat().st_size
     if size > max_bytes:
         raise UnsafeInputError(f"{p.name}: {size} bytes exceeds the {max_bytes}-byte limit")
-    return decode_utf8(p.read_bytes(), source=p.name)
+    return decode_utf8(p.read_bytes(), source=p.name).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def load_yaml_file(path: str | Path, *, max_bytes: int = MAX_YAML_BYTES) -> Any:
