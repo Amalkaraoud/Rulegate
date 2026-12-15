@@ -42,8 +42,9 @@
   SHA-256 (see THREAT_MODEL.md).
 - **Memory.** Each scenario's events are loaded into an in-memory SQLite table. A `compare` over
   the full public data takes about 15 s and peaks at about 1.6 GB of memory (measured, see
-  BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. Very large corpora
-  would need on-disk tables or streaming queries.
+  BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. The engine needs
+  about 0.9 KB per loaded event (957 MB at one million, measured), and nothing caps the number of
+  events loaded. Corpora of several million events would need on-disk tables or streaming queries.
 - **New rules need real evidence to pass.** Since 0.4 a rule with no baseline is judged on its
   own absolute checks (`gate.new_rule: absolute`). On the public data shipped today no new rule
   can reach PASS: the benign corpus is `presumed_benign` and the held-out recall needs at least

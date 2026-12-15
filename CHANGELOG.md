@@ -38,6 +38,9 @@ All notable changes are listed here. Dates are in UTC.
   `--apply --confirm OWNER/REPO`; the written ruleset is read back and compared.
 - The example pull-request workflow has no `paths:` filter: a required check that a filter skips
   keeps a pull request waiting forever.
+- `tools/benchmark.py`: engine time and peak memory at 1,000 to 1,000,000 synthetic events, each
+  size in its own process, with an exact alert-count check (docs/BENCHMARKS.md: linear, about
+  0.9 KB and 7 µs per loaded event, 957 MB at one million events).
 - `tools/pr_demo.py` and docs/PR_DEMO.md: a local detection repository on synthetic data, one
   branch per scenario (PASS, lost detection, syntax error, new rule, noise under each policy,
   deletion, disabling rename, gate relaxed in the same change), gated by `rulegate ci` with
