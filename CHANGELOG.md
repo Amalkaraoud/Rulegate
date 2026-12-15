@@ -41,6 +41,9 @@ All notable changes are listed here. Dates are in UTC.
 - `tools/benchmark.py`: engine time and peak memory at 1,000 to 1,000,000 synthetic events, each
   size in its own process, with an exact alert-count check (docs/BENCHMARKS.md: linear, about
   0.9 KB and 7 µs per loaded event, 957 MB at one million events).
+- docs/research/GAP_ANALYSIS.md and `tools/benign_breakdown.py`: the dev/test gap of the v0.3
+  revision (−78.33 % against −0.86 %) is a difference in the mix of processes, not overfitting:
+  the excluded components lose every alert on both splits and nothing else changes.
 - `tools/pr_demo.py` and docs/PR_DEMO.md: a local detection repository on synthetic data, one
   branch per scenario (PASS, lost detection, syntax error, new rule, noise under each policy,
   deletion, disabling rename, gate relaxed in the same change), gated by `rulegate ci` with
