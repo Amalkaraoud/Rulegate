@@ -144,9 +144,10 @@ def test_exit_code_from_synthetic_fp_fail_without_attack_data(tmp_path, rules_di
 
 
 def _real_data_available() -> bool:
-    return all((ROOT / "data" / "cache" / f).exists() for f in (
-        "empire_mimikatz_logonpasswords.zip", "cmd_lsass_memory_dumpert_syscalls.zip",
-        "rdp_interactive_taskmanager_lsass_dump.zip"))
+    """Every scenario of the dev manifest is cached (a v0.2 cache holds only three of them)."""
+    from rulegate.datasets import load_manifest
+    return all((ROOT / "data" / "cache" / s.file).exists()
+               for s in load_manifest(ROOT / "datasets" / "attack" / "manifest.yaml"))
 
 
 @pytest.mark.skipif(not _real_data_available(), reason="run `python -m rulegate fetch` first")
