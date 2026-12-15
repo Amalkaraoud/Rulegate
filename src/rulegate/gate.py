@@ -46,6 +46,7 @@ from .engine import SYSMON_CHANNEL, load_events, make_backend, run_rule
 from .evtxio import ReadReport
 from .fields import FieldReport, check_rule_fields
 from .metrics import concentration, matches
+from .safeio import MAX_YAML_BYTES, check_yaml_text, decode_utf8, read_text_limited
 from .stats import clopper_pearson, events_needed, overdispersion, rate_bounds
 from .verdict import POLICIES, Verdict, exit_code, worst
 
@@ -149,6 +150,7 @@ def load_rule_version(label: str, source: str, text: str | None,
         return version
     version.sha256 = _sha(text)
     try:
+        check_yaml_text(text, source=source)  # untrusted rule: no aliases, bounded size
         collection = SigmaCollection.from_yaml(text)
         rules = [r for r in collection.rules if isinstance(r, SigmaRule)]
         if len(rules) != 1 or len(collection.rules) != 1:
@@ -173,7 +175,7 @@ def load_rule_version(label: str, source: str, text: str | None,
 
 def read_rule_file(path: str | Path) -> str | None:
     p = Path(path)
-    return p.read_text(encoding="utf-8") if p.is_file() else None
+    return read_text_limited(p) if p.is_file() else None
 
 
 def read_rule_at_ref(ref: str, path: str | Path, repo: str | Path = ".") -> str | None:
@@ -195,7 +197,9 @@ def read_rule_at_ref(ref: str, path: str | Path, repo: str | Path = ".") -> str 
                            capture_output=True, check=False)
     if shown.returncode != 0:
         return None
-    return shown.stdout.decode("utf-8")
+    if len(shown.stdout) > MAX_YAML_BYTES:
+        raise GateError(f"{ref}:{rel}: {len(shown.stdout)} bytes exceeds the {MAX_YAML_BYTES}-byte limit")
+    return decode_utf8(shown.stdout, source=f"{ref}:{rel}")
 
 
 # --- attack scenarios -----------------------------------------------------------------

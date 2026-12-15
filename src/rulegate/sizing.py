@@ -16,10 +16,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from .benign import SPLITS, Denominator, Validity, classify, dedup_key, has_positive_control, lower_keys
 from .datasets import DatasetError, DatasetIntegrityError, iter_events, sha256_file
+from .safeio import load_yaml_file
 
 
 def _short_name(value: Any) -> str:
@@ -38,7 +37,9 @@ class PilotHost:
 
 
 def load_pilot_manifest(path: str | Path) -> list[PilotHost]:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
+    if not isinstance(data, dict) or not isinstance(data.get("hosts"), list):
+        raise DatasetError(f"{path}: a pilot manifest needs a hosts list")
     data_dir = Path(data.get("data_dir", "data/pilot"))
     hosts = []
     for entry in data["hosts"]:

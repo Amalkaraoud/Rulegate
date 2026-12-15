@@ -36,6 +36,7 @@ from .engine import convert_rule, load_events, run_rule
 from .evaluate import attack_scenarios
 from .metrics import recall, score_scenario
 from .report import _row
+from .safeio import load_yaml_file
 
 # Disables a filter without editing the condition: the field never exists, so the
 # block is always false and "not filter" is always true.
@@ -135,7 +136,7 @@ class _Measure:
 
 
 def ablate_rule(path: Path, role: str, m: _Measure) -> dict[str, Any]:
-    rule = yaml.safe_load(path.read_text(encoding="utf-8"))
+    rule = load_yaml_file(path)
     tags = {str(t).lower() for t in rule.get("tags") or []}
     full = m.run(rule, tags)
     out: dict[str, Any] = {"file": path.name, "role": role, "dev_matches": full["dev_matches"],

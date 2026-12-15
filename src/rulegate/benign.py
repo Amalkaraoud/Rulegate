@@ -15,9 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from .datasets import DatasetError, DatasetIntegrityError, iter_events, sha256_file
+from .safeio import load_yaml_file
 
 SPLITS = ("dev", "test")
 GRANTED_ACCESS_RE = re.compile(r"^0x[0-9a-fA-F]+$")
@@ -188,7 +187,9 @@ class BenignDataset:
 
 
 def load_benign_manifest(path: str | Path) -> list[BenignDataset]:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
+    if not isinstance(data, dict) or not isinstance(data.get("datasets"), list):
+        raise DatasetError(f"{path}: a benign manifest needs a datasets list")
     data_dir = Path(data.get("data_dir", "data/benign"))
     out = []
     for entry in data["datasets"]:

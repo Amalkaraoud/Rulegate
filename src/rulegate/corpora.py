@@ -25,8 +25,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from .benign import Denominator, classify, dedup_key, lower_keys, parse_time
 from .datasets import (
     DEFAULT_MAX_DOWNLOAD_BYTES,
@@ -37,6 +35,7 @@ from .datasets import (
     sha256_file,
 )
 from .evtxio import ReadReport, extract_member, iter_evtx
+from .safeio import load_yaml_file
 
 CATEGORIES = ("validated_benign", "presumed_benign")
 # JSON-lines corpora may also be synthetic (tests, the demo); such data never supports PASS.
@@ -69,7 +68,7 @@ class PublicManifest:
 
 
 def load_public_manifest(path: str | Path) -> PublicManifest:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict) or not data.get("assets"):
         raise DatasetError(f"{path}: a public benign manifest needs assets")
     category = data.get("category")
@@ -322,7 +321,7 @@ def load_jsonl_corpus(manifest_path: str | Path, denom: Denominator, split: str 
     de-duplication as every other corpus.
     """
     path = Path(manifest_path)
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict) or not data.get("files"):
         raise DatasetError(f"{path}: a JSON-lines benign manifest needs files")
     category = data.get("category")

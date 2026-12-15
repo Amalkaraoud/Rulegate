@@ -8,7 +8,7 @@ import tarfile
 
 import pytest
 import yaml
-from conftest import ROOT
+from conftest import ROOT, dump_yaml
 
 from rulegate.benign import Denominator
 from rulegate.corpora import (
@@ -153,7 +153,7 @@ def test_public_manifest_validation(tmp_path, change, message):
             "assets": [{"id": "a", "file": "a.tgz", "sha256": "0" * 64, "split": "test"}]}
     data.update(change)
     path = tmp_path / "m.yaml"
-    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    path.write_text(dump_yaml(data), encoding="utf-8")
     with pytest.raises(DatasetError, match=message):
         load_public_manifest(path)
 

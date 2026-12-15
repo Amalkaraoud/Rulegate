@@ -1,7 +1,7 @@
 """Every malformed attack manifest is refused with a clear reason, never half-loaded."""
 
 import pytest
-import yaml
+from conftest import dump_yaml
 
 from rulegate.datasets import DatasetError, load_manifest
 
@@ -11,7 +11,7 @@ GOOD = {"id": "s1", "file": "s1.jsonl", "sha256": "a" * 64, "source_type": "publ
 
 def write(tmp_path, data):
     p = tmp_path / "m.yaml"
-    p.write_text(yaml.safe_dump(data), encoding="utf-8")
+    p.write_text(dump_yaml(data), encoding="utf-8")
     return p
 
 

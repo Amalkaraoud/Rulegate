@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
+from .safeio import load_yaml_file
 
 SOURCE_TYPES = ("public_attack", "benign_lab", "synthetic")
 SCENARIO_SPLITS = ("dev", "heldout")
@@ -73,7 +73,7 @@ def load_manifest(path: str | Path) -> list[Scenario]:
     ``file``; URL-quoted, so spaces are allowed), ``sha256``, ``source_type``,
     ``technique``, ``expected``, ``must_not_alert``, ``ambiguous``, ``cluster``, ``size``.
     """
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict) or "scenarios" not in data or "base_url" not in data:
         raise DatasetError(f"{path}: a manifest needs base_url and scenarios")
     base_url = data["base_url"].rstrip("/") + "/"

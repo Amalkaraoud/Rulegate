@@ -6,17 +6,16 @@ import datetime as dt
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from . import __version__
 from .benign import Corpus, load_corpus
 from .datasets import Scenario, cached_path, iter_events, load_manifest
 from .engine import convert_rule, load_events, load_rule, run_rule
 from .metrics import concentration, fp_status, recall, score_scenario
+from .safeio import load_yaml_file
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} is not a YAML mapping")
     return data

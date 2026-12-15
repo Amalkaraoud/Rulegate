@@ -64,7 +64,7 @@ def write_corpus(tmp_path: Path, datasets: list[dict]) -> Path:
                  "discarded": ds.get("discarded", False)}
         window = ds.get("window", WINDOW)
         if window is not None:
-            entry["window"] = window
+            entry["window"] = dict(window)  # a shared dict would be written as a YAML alias, which is refused
         entries.append(entry)
     manifest = tmp_path / "benign_manifest.yaml"
     manifest.write_text(yaml.safe_dump({"data_dir": str(data_dir), "datasets": entries}), encoding="utf-8")
