@@ -9,3 +9,6 @@ graft tools
 graft examples
 prune tests/**/__pycache__
 global-exclude *.py[cod]
+# lab host records and collection notes stay local even when they sit in lab/ untracked
+global-exclude *.host.json
+exclude lab/RuleGate-collecte-courte.txt
