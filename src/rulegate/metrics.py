@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any
 
 FP_NO_CORPUS = "INCONCLUSIVE (no benign corpus)"
@@ -94,17 +93,32 @@ class Recall:
             return "0/0 (n/a)"
         return f"{self.fraction} ({self.ratio * 100:.1f}%)"
 
-    def status(self, recall_min: float) -> str:
-        if self.ratio is None:
+    def bounds(self, confidence: float = 0.95) -> tuple[float, float] | None:
+        """One-sided exact (Clopper-Pearson) lower and upper bounds on the recall."""
+        if not self.applicable:
+            return None
+        from .stats import clopper_pearson
+        return clopper_pearson(self.detected, self.applicable, confidence)
+
+    def status(self, recall_min: float, confidence: float = 0.95) -> str:
+        """PASS if the lower bound reaches recall_min, FAIL if the upper bound is below it,
+        otherwise INCONCLUSIVE: a few scenarios cannot prove a high recall (audit point 6)."""
+        b = self.bounds(confidence)
+        if b is None:
             return "N/A"
-        return "PASS" if self.ratio >= recall_min else "FAIL"
+        lower, upper = b
+        if lower >= recall_min:
+            return "PASS"
+        if upper < recall_min:
+            return "FAIL"
+        return "INCONCLUSIVE"
 
 
 def recall(results: list[ScenarioResult]) -> Recall:
     return Recall(sum(r.detected for r in results), len(results))
 
 
-# --- Poisson bounds (indicators only, never part of the verdict) -------------------
+# --- Poisson bounds ----------------------------------------------------------------
 
 def _poisson_cdf(k: int, mu: float) -> float:
     """P(X <= k) for X ~ Poisson(mu), summed in log space."""
@@ -144,8 +158,8 @@ class FalsePositives:
     events: int  # N, the common denominator
     alerts: int  # A, matches inside N
     per_10k: float | None
-    upper_bound_per_10k: float | None  # 95% one-sided, indicator only
-    lower_bound_per_10k: float | None  # 95% one-sided, indicator only
+    upper_bound_per_10k: float | None  # 95% one-sided, decides PASS
+    lower_bound_per_10k: float | None  # 95% one-sided, decides FAIL
 
 
 def fp_status(
@@ -162,10 +176,11 @@ def fp_status(
     * No benign corpus: INCONCLUSIVE, never PASS.
     * Invalid corpus: INCONCLUSIVE, with the reason.
     * N < min_benign_events: INCONCLUSIVE.
-    * Otherwise PASS if A x 10,000 / N <= fp_per_10k_max, else FAIL. The comparison is
-      exact (fractions), so 3 matches on 15,000 events is exactly 2 per 10k: PASS.
-
-    Poisson bounds are reported as indicators and never change the status.
+    * Otherwise PASS if the 95% one-sided Poisson upper bound on the rate is within
+      fp_per_10k_max, FAIL if the lower bound exceeds it, else INCONCLUSIVE. The v0.2
+      point estimate passed 3 matches on 15,000 events (exactly 2 per 10k) although the
+      upper bound is 5.2 per 10k (audit point 6); 0 matches on 15,000 events passes
+      (upper bound 2.0 per 10k, the rule of three).
     """
     if not corpus:
         return FalsePositives(FP_NO_CORPUS, 0, alerts, None, None, None)
@@ -178,10 +193,12 @@ def fp_status(
         status = f"INCONCLUSIVE (invalid corpus: {invalid_reason})"
     elif benign_events < min_benign_events:
         status = f"INCONCLUSIVE (N={benign_events} < {min_benign_events})"
-    elif Fraction(alerts * 10_000, benign_events) <= Fraction(str(fp_per_10k_max)):
+    elif upper is not None and upper <= fp_per_10k_max:
         status = "PASS"
-    else:
+    elif lower is not None and lower > fp_per_10k_max:
         status = "FAIL"
+    else:
+        status = "INCONCLUSIVE (bounds straddle the budget)"
     return FalsePositives(status, benign_events, alerts, per_10k, upper, lower)
 
 
@@ -208,7 +225,7 @@ def concentration(alerts: list[dict[str, Any]], top: int = 5, limit: float = 0.5
         return {"by_host": [], "by_process": [], "by_process_access": [], "concentrated": False}
     hosts = [str(_lookup(a, "Computer") or "?") for a in alerts]
     procs = [str(_lookup(a, "SourceImage") or "?") for a in alerts]
-    pairs = [f"{p} {_lookup(a, 'GrantedAccess') or '?'}" for a, p in zip(alerts, procs)]
+    pairs = [f"{p} {_lookup(a, 'GrantedAccess') or '?'}" for a, p in zip(alerts, procs, strict=True)]
     by_host, by_process = _top_shares(hosts, top), _top_shares(procs, top)
     return {
         "by_host": by_host,

@@ -3,14 +3,13 @@
 import datetime as dt
 
 import pytest
+from conftest import FIXTURES, ROOT
 
 from rulegate.__main__ import main
 from rulegate.benign import Denominator, classify
 from rulegate.datasets import iter_events, sha256_file
 from rulegate.engine import load_events, run_rule
 from rulegate.export import ExportError, Pseudonymizer, export, iter_xml_events, read_key_file
-
-from conftest import FIXTURES, ROOT
 
 XML = FIXTURES / "sysmon_events.xml"
 KEY = b"test-key-not-a-secret"
@@ -105,8 +104,8 @@ def test_export_result_describes_the_written_file(tmp_path):
     assert res.count == 4 and res.path == tmp_path / "out.jsonl"
     assert res.sha256 == sha256_file(res.path)
     assert res.hosts == {token: 4}
-    assert res.first == dt.datetime(2026, 11, 2, 8, 15, 30, 123000, tzinfo=dt.timezone.utc)
-    assert res.last == dt.datetime(2026, 11, 2, 10, 30, 45, 500000, tzinfo=dt.timezone.utc)
+    assert res.first == dt.datetime(2026, 11, 2, 8, 15, 30, 123000, tzinfo=dt.UTC)
+    assert res.last == dt.datetime(2026, 11, 2, 10, 30, 45, 500000, tzinfo=dt.UTC)
     assert res.key_id == Pseudonymizer(KEY).key_id() != Pseudonymizer(b"another-key").key_id()
     assert res.key_id not in res.path.read_text(encoding="utf-8")
     plain = export(XML, tmp_path / "plain.jsonl", None)
@@ -222,7 +221,7 @@ def test_dedup_and_lsass_fields_survive_pseudonymisation(tmp_path):
     _, pseudo = exported(tmp_path, Pseudonymizer(KEY))
     d = Denominator()
     assert [classify(e, d) for e in plain] == [classify(e, d) for e in pseudo]
-    for p, q in zip(plain, pseudo):
+    for p, q in zip(plain, pseudo, strict=True):
         assert (p["EventRecordID"], p.get("GrantedAccess"), p.get("TargetImage")) == \
                (q["EventRecordID"], q.get("GrantedAccess"), q.get("TargetImage"))
 
@@ -241,6 +240,7 @@ def test_sigmahq_sourceuser_filter_still_works_after_pseudonymisation():
     for batch in (events, [p.event(e) for e in events]):
         conn, _ = load_events(batch)
         alerts = run_rule(conn, rule)
+        conn.close()
         assert [a["EventRecordID"] for a in alerts] == [3]
 
 

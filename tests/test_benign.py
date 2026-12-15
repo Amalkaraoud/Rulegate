@@ -3,17 +3,6 @@
 import shutil
 
 import pytest
-
-from rulegate.benign import Denominator, build_corpus, classify, load_benign_manifest, load_corpus
-from rulegate.evaluate import (
-    compute_exit_code,
-    evaluate,
-    finalize_recall,
-    measure_benign,
-    prepare_rules,
-)
-from rulegate.report import render_markdown
-
 from benign_factory import (
     AGENT,
     HOSTS,
@@ -25,11 +14,20 @@ from benign_factory import (
 )
 from conftest import OWN_RULE, ROOT
 
+from rulegate.benign import Denominator, build_corpus, classify, load_benign_manifest, load_corpus
+from rulegate.evaluate import (
+    compute_exit_code,
+    evaluate,
+    finalize_recall,
+    measure_benign,
+    prepare_rules,
+)
+from rulegate.report import render_markdown
+
 GATING_SELECTION = (
     "    TargetImage|endswith: '\\lsass.exe'\n"
     "    GrantedAccess: '0x1010'\n"
 )
-OTHER = "C:\\Tools\\other.exe"
 
 
 def fp_by_file(cfg):
@@ -58,20 +56,35 @@ def test_14999_eligible_events_is_inconclusive(tmp_path, rules_dirs):
     assert fp["gate.yml"]["status"] == "INCONCLUSIVE (N=14999 < 15000)"
 
 
-def test_15000_events_3_matches_is_pass_at_exactly_2_per_10k(tmp_path, rules_dirs):
-    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000, matches=3)}])
+def test_15000_events_0_matches_is_pass_by_the_rule_of_three(tmp_path, rules_dirs):
+    """Upper bound 2.996 x 10,000 / 15,000 = 1.997 per 10k, within the 2 per 10k budget."""
+    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000)}])
     corpus, fp = fp_by_file(config(manifest, *rules_dirs))
     assert corpus.valid and corpus.n == 15_000
-    assert fp["gate.yml"]["alerts"] == 3
-    assert fp["gate.yml"]["per_10k"] == 2.0
+    assert fp["gate.yml"]["alerts"] == 0
+    assert fp["gate.yml"]["upper_bound_per_10k"] == pytest.approx(1.99715, abs=1e-4)
     assert fp["gate.yml"]["status"] == "PASS"
 
 
-def test_15000_events_4_matches_is_fail(tmp_path, rules_dirs):
-    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000, matches=4)}])
-    corpus, fp = fp_by_file(config(manifest, *rules_dirs))
-    assert fp["gate.yml"]["alerts"] == 4
-    assert fp["gate.yml"]["status"] == "FAIL"
+def test_15000_events_3_matches_is_inconclusive_not_pass(tmp_path, rules_dirs):
+    """Audit point 6: v0.2 passed 3 matches (point estimate exactly 2 per 10k) although
+    the upper bound is 5.17 per 10k. The bounds straddle the budget: INCONCLUSIVE."""
+    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000, matches=3)}])
+    _corpus, fp = fp_by_file(config(manifest, *rules_dirs))
+    assert fp["gate.yml"]["alerts"] == 3
+    assert fp["gate.yml"]["per_10k"] == 2.0
+    assert fp["gate.yml"]["upper_bound_per_10k"] == pytest.approx(5.169, abs=1e-3)
+    assert fp["gate.yml"]["status"].startswith("INCONCLUSIVE")
+
+
+@pytest.mark.parametrize("matches, expected", [(6, "INCONCLUSIVE"), (7, "FAIL")])
+def test_fail_needs_the_lower_bound_above_the_budget(tmp_path, rules_dirs, matches, expected):
+    """Lower bound x 10,000 / 15,000 > 2 needs L(A) > 3: L(6) = 2.61, L(7) = 3.29."""
+    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test",
+                                        "events": benign_events(15_000, matches=matches)}])
+    _, fp = fp_by_file(config(manifest, *rules_dirs))
+    assert fp["gate.yml"]["alerts"] == matches
+    assert fp["gate.yml"]["status"].startswith(expected)
 
 
 # --- exit code ------------------------------------------------------------------
@@ -84,18 +97,33 @@ def _entry(role, fp_status, recall_status="PASS"):
 def test_exit_code_fp_fail_blocks_only_gating_rules():
     assert compute_exit_code([_entry("gating", "FAIL")]) == 1
     assert compute_exit_code([_entry("gating", "PASS"), _entry("reference", "FAIL")]) == 0
-    assert compute_exit_code([_entry("gating", "INCONCLUSIVE (N=14999 < 15000)")]) == 0
-    assert compute_exit_code([_entry("gating", "INCONCLUSIVE (no benign corpus)")]) == 0
     assert compute_exit_code([_entry("gating", "PASS", recall_status="FAIL")]) == 1
 
 
+def test_exit_code_inconclusive_is_3_and_never_a_silent_pass():
+    """v0.2 exited 0 on FP INCONCLUSIVE (audit point 6); it now exits 3."""
+    assert compute_exit_code([_entry("gating", "INCONCLUSIVE (N=14999 < 15000)")]) == 3
+    assert compute_exit_code([_entry("gating", "INCONCLUSIVE (no benign corpus)")]) == 3
+    assert compute_exit_code([_entry("gating", "PASS", recall_status="INCONCLUSIVE")]) == 3
+    assert compute_exit_code([_entry("gating", "INCONCLUSIVE (no benign corpus)"),
+                              _entry("gating", "FAIL")]) == 1
+
+
+def test_exit_code_error_or_missing_recall_is_2():
+    assert compute_exit_code([dict(_entry("gating", "PASS"), error="bad YAML")]) == 2
+    assert compute_exit_code([{"role": "gating", "error": None, "fp": {"status": "PASS"},
+                               "by_source": {}}]) == 2
+    assert compute_exit_code([_entry("gating", "PASS", recall_status="N/A")]) == 2
+    assert compute_exit_code([dict(_entry("gating", "FAIL")), dict(_entry("gating", "PASS"), error="x")]) == 2
+
+
 def test_exit_code_from_synthetic_fp_fail_without_attack_data(tmp_path, rules_dirs):
-    """The same FP FAIL (15,000 events, 4 matches) blocks as gating, not as reference.
+    """The same FP FAIL (15,000 events, 8 matches) blocks as gating, not as reference.
 
     Recall is set to PASS by hand to isolate the FP decision; the real-data test
     below covers the full path with measured recall.
     """
-    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000, matches=4)}])
+    manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": benign_events(15_000, matches=8)}])
     gating, reference = rules_dirs
     shutil.copy(gating / "gate.yml", reference / "ref.yml")
     empty = tmp_path / "empty"
@@ -116,16 +144,20 @@ def test_exit_code_from_synthetic_fp_fail_without_attack_data(tmp_path, rules_di
 
 
 def _real_data_available() -> bool:
-    return all((ROOT / "data" / "cache" / f).exists() for f in (
-        "empire_mimikatz_logonpasswords.zip", "cmd_lsass_memory_dumpert_syscalls.zip",
-        "rdp_interactive_taskmanager_lsass_dump.zip"))
+    """Every scenario of the dev manifest is cached (a v0.2 cache holds only three of them)."""
+    from rulegate.datasets import load_manifest
+    return all((ROOT / "data" / "cache" / s.file).exists()
+               for s in load_manifest(ROOT / "datasets" / "attack" / "manifest.yaml"))
 
 
 @pytest.mark.skipif(not _real_data_available(), reason="run `python -m rulegate fetch` first")
-@pytest.mark.parametrize("matches, expected_status, expected_exit", [(3, "PASS", 0), (4, "FAIL", 1)])
+@pytest.mark.parametrize("matches, expected_status, expected_exit", [(0, "PASS", 3), (8, "FAIL", 1)])
 def test_full_evaluate_real_recall_and_synthetic_benign(tmp_path, matches, expected_status, expected_exit):
     """Real gating rule, real OTRF recall, synthetic benign corpus. A SigmaHQ-style
-    reference rule matching all the background noise fails FP but never blocks."""
+    reference rule matching all the background noise fails FP but never blocks.
+
+    Four detected scenarios give a Clopper-Pearson lower bound of 0.47, below the 0.85
+    minimum: recall is INCONCLUSIVE, so even an FP PASS exits 3, never 0."""
     gating, reference = tmp_path / "gating", tmp_path / "reference"
     gating.mkdir()
     shutil.copy(OWN_RULE, gating)
@@ -135,7 +167,8 @@ def test_full_evaluate_real_recall_and_synthetic_benign(tmp_path, matches, expec
     ev = evaluate(config(manifest, gating, reference, attack=True))
     own = next(r for r in ev["rules"] if r["role"] == "gating")
     noisy = next(r for r in ev["rules"] if r["role"] == "reference")
-    assert own["by_source"]["public_attack"]["recall_display"] == "3/3 (100.0%)"
+    assert own["by_source"]["public_attack"]["recall_display"] == "4/4 (100.0%)"
+    assert own["by_source"]["public_attack"]["recall_status"] == "INCONCLUSIVE"
     assert own["fp"]["status"] == expected_status
     assert noisy["fp"]["status"] == "FAIL"
     assert ev["exit_code"] == expected_exit
@@ -147,7 +180,8 @@ def test_full_evaluate_real_recall_and_synthetic_benign(tmp_path, matches, expec
 def test_duplicates_and_out_of_scope_events_are_excluded(tmp_path):
     base = benign_events(30)
     dup = dict(base[0], Computer=base[0]["Computer"].upper())       # same host, other case
-    test_events = base + [
+    test_events = [
+        *base,
         dup, dict(base[1]),                                              # 2 duplicates
         lsass_event(1001, "host-a", EventID=1),                         # other EventID
         lsass_event(1002, "host-a", Channel="Security"),                # other channel
@@ -184,7 +218,7 @@ def test_classify_is_case_insensitive_and_strict_on_types():
 
 
 def test_rule_filter_changes_numerator_but_not_denominator(tmp_path):
-    events = benign_events(15_000, matches=4, match_sources=(AGENT, OTHER))
+    events = benign_events(15_000, matches=8, match_sources=(AGENT,))
     manifest = write_corpus(tmp_path, [
         {"id": "t", "split": "test", "events": events},
         # Dev data with many matches must never reach the test measurement.
@@ -197,17 +231,17 @@ def test_rule_filter_changes_numerator_but_not_denominator(tmp_path):
                condition="selection and not filter_agent")
     corpus, fp = fp_by_file(config(manifest, gating, reference))
     assert fp["broad.yml"]["events"] == fp["filtered.yml"]["events"] == corpus.n == 15_000
-    assert fp["broad.yml"]["alerts"] == 4
-    assert fp["filtered.yml"]["alerts"] == 2
+    assert fp["broad.yml"]["alerts"] == 8
+    assert fp["filtered.yml"]["alerts"] == 0
     assert fp["broad.yml"]["status"] == "FAIL"
     assert fp["filtered.yml"]["status"] == "PASS"
 
 
 def test_alerts_on_excluded_events_are_reported_outside_denominator(tmp_path, rules_dirs):
-    events = benign_events(100) + [lsass_event(5000, "host-a", source=AGENT, access="0x1010",
-                                               UtcTime="2026-12-01 00:00:00.000")]
+    events = [*benign_events(100),
+              lsass_event(5000, "host-a", source=AGENT, access="0x1010", UtcTime="2026-12-01 00:00:00.000")]
     manifest = write_corpus(tmp_path, [{"id": "t", "split": "test", "events": events}])
-    corpus, fp = fp_by_file(config(manifest, *rules_dirs))
+    _corpus, fp = fp_by_file(config(manifest, *rules_dirs))
     assert fp["gate.yml"]["alerts"] == 0
     assert fp["gate.yml"]["alerts_outside_denominator"] == 1
 
@@ -255,5 +289,5 @@ def test_benign_data_is_rejected_in_attack_manifests(tmp_path):
         "base_url: https://example.invalid/\nscenarios:\n"
         f"  - {{id: b, file: b.zip, sha256: '{'0' * 64}', source_type: benign_lab, technique: T1003.001}}\n",
         encoding="utf-8")
-    with pytest.raises(DatasetError, match="benign.manifests"):
+    with pytest.raises(DatasetError, match=r"benign\.manifests"):
         attack_scenarios({"manifests": [str(manifest)]})

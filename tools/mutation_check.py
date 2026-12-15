@@ -1,0 +1,147 @@
+"""Targeted mutation check: does the test suite notice a wrong decision rule?
+
+Each mutant changes one decision in a copy of the repository made in a temporary folder
+(the working tree is never modified), then runs the tests that cover that decision. A mutant
+the tests do not notice ("survived") is a gap in the tests. Exit code 0 when every mutant
+is killed, 1 otherwise.
+
+    python tools/mutation_check.py            # all mutants
+    python tools/mutation_check.py --list     # show them
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class Mutant:
+    name: str
+    file: str
+    old: str
+    new: str
+    tests: tuple[str, ...]
+
+
+MUTANTS = (
+    Mutant("data-quality notes no longer block a FP PASS", "src/rulegate/gate.py",
+           "        if corpus.quality:  # incomplete or doubtful data may hide alerts: no PASS on it\n"
+           "            sufficient = False\n",
+           "        if corpus.quality:  # incomplete or doubtful data may hide alerts: no PASS on it\n",
+           ("tests/test_gate.py",)),
+    Mutant("worst() picks the best verdict", "src/rulegate/verdict.py",
+           "return max(items, key=lambda v: v.severity)", "return min(items, key=lambda v: v.severity)",
+           ("tests/test_verdict.py",)),
+    Mutant("empty input passes", "src/rulegate/verdict.py",
+           "    if not items:\n        return Verdict.ERROR", "    if not items:\n        return Verdict.PASS",
+           ("tests/test_verdict.py",)),
+    Mutant("strict policy exits 0 on INCONCLUSIVE", "src/rulegate/verdict.py",
+           '{"strict": EXIT_INCONCLUSIVE,', '{"strict": EXIT_PASS,', ("tests/test_verdict.py",)),
+    Mutant("ERROR exits 0", "src/rulegate/verdict.py",
+           "    if v is Verdict.ERROR:\n        return EXIT_ERROR",
+           "    if v is Verdict.ERROR:\n        return EXIT_PASS",
+           ("tests/test_verdict.py", "tests/test_cli.py")),
+    Mutant("Clopper-Pearson lower bound uses confidence instead of alpha", "src/rulegate/stats.py",
+           "lower = 0.0 if k == 0 else beta_ppf(alpha, k, n - k + 1)",
+           "lower = 0.0 if k == 0 else beta_ppf(confidence, k, n - k + 1)", ("tests/test_stats.py",)),
+    Mutant("Poisson upper bound off by one", "src/rulegate/stats.py",
+           "upper = gamma_ppf(confidence, count + 1.0)", "upper = gamma_ppf(confidence, count)",
+           ("tests/test_stats.py",)),
+    Mutant("over-dispersion can shrink the bounds", "src/rulegate/stats.py",
+           "return max(1.0, x2 / (len(hosts) - 1))", "return x2 / (len(hosts) - 1)", ("tests/test_stats.py",)),
+    Mutant("recall PASS on the point estimate side of the bound", "src/rulegate/gate.py",
+           "    if use_lb >= target:\n        verdict = Verdict.PASS",
+           "    if use_ub >= target:\n        verdict = Verdict.PASS",
+           ("tests/test_gate.py",)),
+    Mutant("cluster bound ignored (k_eff = k)", "src/rulegate/gate.py",
+           "k_eff = round(c * k / n)", "k_eff = k if k <= c else c", ("tests/test_gate.py",)),
+    Mutant("FP FAIL never triggers", "src/rulegate/gate.py",
+           "elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget:",
+           "elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget * 1000:",
+           ("tests/test_gate.py",)),
+    Mutant("host concentration ignored", "src/rulegate/gate.py",
+           'if top_share > float(fp["max_host_share"]):', 'if top_share > 1.0:', ("tests/test_gate.py",)),
+    Mutant("min_hosts ignored", "src/rulegate/gate.py",
+           'if host_count < int(fp["min_hosts"]):', 'if host_count < 0:', ("tests/test_gate.py",)),
+    Mutant("lost detections tolerated", "src/rulegate/gate.py",
+           'verdict = Verdict.PASS if len(lost) <= limit else Verdict.FAIL',
+           'verdict = Verdict.PASS if len(lost) <= limit + 1 else Verdict.FAIL', ("tests/test_gate.py",)),
+    Mutant("must_not_alert tolerated", "src/rulegate/gate.py",
+           'verdict = Verdict.PASS if count <= limit else Verdict.FAIL',
+           'verdict = Verdict.PASS if count <= limit + 10 else Verdict.FAIL', ("tests/test_gate.py",)),
+    Mutant("v0.2 FP status back to the point estimate (audit point 6)", "src/rulegate/metrics.py",
+           "elif upper is not None and upper <= fp_per_10k_max:",
+           "elif per_10k is not None and per_10k <= fp_per_10k_max:",
+           ("tests/test_metrics.py", "tests/test_benign.py")),
+    Mutant("v0.2 exit code ignores INCONCLUSIVE", "src/rulegate/evaluate.py",
+           "order = {0: 0, 3: 1, 1: 2, 2: 3}", "order = {0: 0, 3: 0, 1: 2, 2: 3}",
+           ("tests/test_benign.py",)),
+    Mutant("download size limit off", "src/rulegate/datasets.py",
+           "                if received > limit:", "                if received > limit * 1000:",
+           ("tests/test_datasets.py",)),
+    Mutant("cached file accepted without its digest", "src/rulegate/datasets.py",
+           "    if actual != scenario.sha256:", "    if False:", ("tests/test_datasets.py", "tests/test_cli.py")),
+    Mutant("YAML aliases accepted", "src/rulegate/safeio.py",
+           "            if isinstance(event, yaml.AliasEvent):", "            if False:", ("tests/test_safeio.py",)),
+    Mutant("SQLite authorizer allows writes", "src/rulegate/engine.py",
+           "    return sqlite3.SQLITE_DENY", "    return sqlite3.SQLITE_OK", ("tests/test_safeio.py",)),
+)
+
+
+def run_mutant(m: Mutant, python: str, *, apply: bool = True) -> str:
+    with tempfile.TemporaryDirectory(prefix="rulegate-mutant ") as tmp:
+        copy = Path(tmp) / "repo"
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(
+            ".git", "data", ".venv", "__pycache__", ".pytest_cache", ".hypothesis", ".ruff_cache", ".mypy_cache"))
+        target = copy / m.file
+        text = target.read_text(encoding="utf-8")
+        if text.count(m.old) != 1:
+            return "STALE (pattern not found exactly once)"
+        if apply:
+            target.write_text(text.replace(m.old, m.new), encoding="utf-8")
+        # Inherit the environment so `git` and the system libraries are found on every OS (a fixed
+        # Unix PATH hid git on Windows); HOME points at the temporary folder so no user Git
+        # configuration applies, and PYTHONPATH makes the mutated copy win over any installed package.
+        env = {**os.environ, "PYTHONPATH": str(copy / "src"), "HOME": tmp}
+        done = subprocess.run(
+            [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
+            cwd=copy, capture_output=True, text=True, check=False, env=env,
+        )
+        return "killed" if done.returncode != 0 else "SURVIVED"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--python", default=sys.executable)
+    args = parser.parse_args()
+    if args.list:
+        for m in MUTANTS:
+            print(f"{m.name}  [{m.file}]")
+        return 0
+    # Sanity: every test set must pass on the unmodified copy, or "killed" would mean nothing.
+    for tests in sorted({m.tests for m in MUTANTS}):
+        if run_mutant(Mutant("baseline", MUTANTS[0].file, MUTANTS[0].old, "", tests), args.python,
+                      apply=False) != "SURVIVED":
+            print(f"baseline run fails for {' '.join(tests)}: fix the tests first")
+            return 2
+    survived = 0
+    for m in MUTANTS:
+        status = run_mutant(m, args.python)
+        survived += status != "killed"
+        print(f"{status:9} {m.name}")
+    print(f"{len(MUTANTS) - survived}/{len(MUTANTS)} mutants killed")
+    return 0 if survived == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

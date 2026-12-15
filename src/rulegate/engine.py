@@ -23,16 +23,19 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-from sigma.backends.sqlite import sqliteBackend
+from sigma.backends.sqlite import sqliteBackend  # type: ignore[attr-defined]
 from sigma.collection import SigmaCollection
-from sigma.pipelines.sysmon import sysmon_pipeline
+from sigma.pipelines.sysmon import sysmon_pipeline  # type: ignore[attr-defined]
 from sigma.processing.conditions import LogsourceCondition
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import AddConditionTransformation
 from sigma.rule import SigmaRule
+
+from .safeio import check_yaml_text, read_text_limited
 
 TABLE = "logs"  # the sqlite backend's default table name
 SYSMON_CHANNEL = "Microsoft-Windows-Sysmon/Operational"
@@ -74,9 +77,9 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
     rows: list[dict[str, Any]] = []
     for event in events:
         row: dict[str, Any] = {}
-        for key, value in event.items():
+        for key, raw in event.items():
             name = canonical.setdefault(key.lower(), key)
-            value = _normalise(value)
+            value = _normalise(raw)
             # Merge case-only duplicates: keep the first non-null value.
             if row.get(name) is None:
                 row[name] = value
@@ -99,7 +102,7 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
 
     if columns:
         placeholders = ", ".join("?" for _ in columns)
-        insert = f"INSERT INTO {TABLE} ({', '.join(map(quote_ident, columns))}) VALUES ({placeholders})"
+        insert = f"INSERT INTO {TABLE} ({', '.join(map(quote_ident, columns))}) VALUES ({placeholders})"  # noqa: S608 # identifiers quoted, values bound
 
         def coerce(col: str, value: Any) -> Any:
             if value is None:
@@ -129,32 +132,58 @@ def channel_pipeline() -> ProcessingPipeline:
 
 
 def make_backend() -> sqliteBackend:
-    return sqliteBackend(processing_pipeline=sysmon_pipeline() + channel_pipeline())
+    return sqliteBackend(processing_pipeline=sysmon_pipeline() + channel_pipeline())  # type: ignore[no-untyped-call]
+
+
+def _rule_text(path: str | Path) -> str:
+    text = read_text_limited(path)
+    check_yaml_text(text, source=Path(path).name)
+    return text
 
 
 def load_rule(path: str | Path) -> SigmaRule:
-    return SigmaRule.from_yaml(Path(path).read_text(encoding="utf-8"))
+    return SigmaRule.from_yaml(_rule_text(path))
 
 
 def convert_rule(path_or_yaml: str | Path) -> list[str]:
     """Convert a Sigma rule (file path or YAML text) to SQLite queries."""
-    text = path_or_yaml
-    if isinstance(path_or_yaml, Path) or (
-        isinstance(path_or_yaml, str) and "\n" not in path_or_yaml and Path(path_or_yaml).is_file()
-    ):
-        text = Path(path_or_yaml).read_text(encoding="utf-8")
-    return make_backend().convert(SigmaCollection.from_yaml(text))
+    if isinstance(path_or_yaml, Path) or ("\n" not in path_or_yaml and Path(path_or_yaml).is_file()):
+        text = _rule_text(path_or_yaml)
+    else:
+        text = path_or_yaml  # YAML built in memory by RuleGate itself (ablation variants), not a file
+    queries: list[str] = make_backend().convert(SigmaCollection.from_yaml(text))
+    return queries
 
 
 def _existing_columns(conn: sqlite3.Connection) -> set[str]:
     return {r[1].lower() for r in conn.execute(f"PRAGMA table_info({TABLE})")}
 
 
+_READ_ONLY_ACTIONS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION})
+
+
+def _read_only(action: int, arg1: str | None, *_: str | None) -> int:
+    """SQLite authorizer: a converted rule may only read the events table (SELECT, column reads, functions)."""
+    if action in _READ_ONLY_ACTIONS and (action != sqlite3.SQLITE_READ or (arg1 or "").lower() == TABLE):
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def _execute_read_only(conn: sqlite3.Connection, query: str) -> list[dict[str, Any]]:
+    """Run a generated query under the read-only authorizer (defence in depth: pySigma output is trusted
+    to escape values, but a query that writes, attaches a file or reads another table is refused)."""
+    conn.set_authorizer(_read_only)
+    try:
+        return [dict(r) for r in conn.execute(query)]
+    finally:
+        conn.set_authorizer(None)
+
+
 def run_query(conn: sqlite3.Connection, query: str) -> list[dict[str, Any]]:
     """Run one query, adding all-NULL columns for fields the data does not have."""
     for _ in range(_MAX_MISSING_COLUMNS):
         try:
-            return [dict(r) for r in conn.execute(query)]
+            return _execute_read_only(conn, query)
         except sqlite3.OperationalError as exc:
             match = _NO_SUCH_COLUMN.search(str(exc))
             if not match or match.group(1).lower() in _existing_columns(conn):

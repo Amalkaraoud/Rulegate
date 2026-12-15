@@ -4,15 +4,14 @@ import shutil
 
 import pytest
 import yaml
+from benign_factory import AGENT, benign_events, config, lsass_event, write_corpus, write_rule
+from conftest import OWN_RULE
+from test_benign import _real_data_available
 
 import rulegate.benign as benign_mod
 from rulegate.__main__ import main
 from rulegate.ablation import render_ablation, run_ablation
 from rulegate.benign import SplitError, build_corpus, load_benign_manifest
-
-from benign_factory import AGENT, benign_events, config, lsass_event, write_corpus, write_rule
-from conftest import OWN_RULE
-from test_benign import _real_data_available
 
 TWO_VALUES = (
     "    TargetImage|endswith: '\\lsass.exe'\n"
@@ -28,7 +27,7 @@ def dev_events():
     plus a duplicate and an out-of-scope event that must stay out of N."""
     events = benign_events(60, matches=3, match_access="0x1010")
     events[10] = lsass_event(11, "host-b", source=OTHER, access="0x1410")
-    return events + [dict(events[0]), lsass_event(900, "host-a", Channel="Security")]
+    return [*events, dict(events[0]), lsass_event(900, "host-a", Channel="Security")]
 
 
 @pytest.fixture
@@ -149,10 +148,10 @@ def test_real_recall_value_only_detecting_empire(tmp_path):
     shutil.copy(OWN_RULE, gating)
     manifest = write_corpus(tmp_path, [{"id": "dev1", "split": "dev", "events": benign_events(60, matches=3)}])
     rule = run_ablation(config(None, gating, reference, attack=True), manifest)["rules"][0]
-    assert rule["recall"] == "3/3 (100.0%)"
+    assert rule["recall"] == "4/4 (100.0%)"
     values = {v["value"]: v for v in rule["values"]}
     assert values["0x1010"]["only_through_value"] == ["otrf-empire-mimikatz-logonpasswords"]
-    assert values["0x1010"]["without_recall"] == "2/3 (66.7%)"
+    assert values["0x1010"]["without_recall"] == "3/4 (75.0%)"
     assert values["0x1fffff"]["only_through_value"] == ["otrf-cmd-lsass-dumpert-syscalls",
                                                         "otrf-rdp-taskmanager-lsass-dump"]
     assert values["0x1438"]["only_through_value"] == []

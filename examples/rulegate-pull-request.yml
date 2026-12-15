@@ -1,0 +1,42 @@
+# Example workflow for a detection-rule repository. Copy it to .github/workflows/ and pin
+# Amalkaraoud/Rulegate to a full commit SHA you have reviewed.
+name: RuleGate
+
+on:
+  pull_request:
+    paths:
+      - "rules/**"
+      - "rulegate.yaml"
+      - "datasets/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rulegate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Gate changed Sigma rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0             # the base revision is needed for the comparison
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: data/cache
+          key: rulegate-data-${{ hashFiles('datasets/**/*.yaml') }}
+      - name: RuleGate
+        uses: Amalkaraoud/Rulegate@0000000000000000000000000000000000000000  # replace with a reviewed commit SHA
+        with:
+          base-ref: origin/${{ github.base_ref }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: rulegate-reports
+          path: rulegate-reports/
+          if-no-files-found: ignore

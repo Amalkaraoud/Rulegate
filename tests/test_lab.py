@@ -10,14 +10,13 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 import pytest
+from conftest import ROOT
 
 from rulegate.__main__ import main
 from rulegate.datasets import DatasetError
 from rulegate.export import Pseudonymizer
 from rulegate.lab import LabError, check_lab, load_host_record, pilot_manifest, render_lab
 from rulegate.sizing import load_pilot_manifest
-
-from conftest import ROOT
 
 LAB = ROOT / "lab"
 CONFIG = LAB / "sysmon" / "rulegate-lsass.xml"
@@ -51,7 +50,7 @@ def test_sysmon_config_logs_lsass_access_without_grantedaccess_filter():
 def test_sysmon_config_hash_is_pinned_and_never_converted():
     digest = hashlib.sha256(CONFIG.read_bytes()).hexdigest()
     assert digest in (LAB / "README.md").read_text(encoding="utf-8"), "update the pinned SHA-256 in lab/README.md"
-    if shutil.which("git"):
+    if shutil.which("git") and (ROOT / ".git").exists():  # a source archive has no Git metadata
         out = subprocess.run(["git", "check-attr", "text", "--", "lab/sysmon/rulegate-lsass.xml"], cwd=ROOT,
                              capture_output=True, text=True, check=True).stdout
         assert out.strip().endswith("text: unset"), out  # no CRLF conversion on checkout
@@ -82,7 +81,7 @@ def test_lab_scripts_parse_in_windows_powershell(script):
     command = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
                "$env:RULEGATE_PS1, [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit $e.Count")
     run = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                         env={**os.environ, "RULEGATE_PS1": str(script)}, capture_output=True, text=True)
+                         env={**os.environ, "RULEGATE_PS1": str(script)}, capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
 
 
@@ -91,7 +90,7 @@ def test_workload_dry_run_changes_nothing(tmp_path):
     work = tmp_path / "work"
     run = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                           str(LAB / "workload.ps1"), "-DryRun", "-WorkDir", str(work)],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stdout + run.stderr
     planned = re.findall(r"\tplan\t(\S+)", run.stdout)
     assert sorted(planned) == sorted(["task-manager", "process-explorer", "admin-queries", "document", "browse",

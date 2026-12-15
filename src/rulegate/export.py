@@ -26,9 +26,10 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .benign import event_time
 from .datasets import sha256_file
@@ -105,7 +106,7 @@ def _chunks(path: Path, size: int = 1 << 16) -> Iterator[str]:
 
 def iter_xml_events(path: str | Path) -> Iterator[dict[str, Any]]:
     """Stream <Event> elements from wevtutil XML, with or without a root element."""
-    parser = ET.XMLPullParser(events=("end",))
+    parser: ET.XMLPullParser[ET.Element] = ET.XMLPullParser(events=("end",))
     parser.feed("<RuleGateRoot>")
     try:
         for chunk in _chunks(Path(path)):
@@ -120,9 +121,10 @@ def iter_xml_events(path: str | Path) -> Iterator[dict[str, Any]]:
         raise ExportError(f"event XML is neither UTF-8 nor UTF-16: {exc}") from exc
 
 
-def _drain(parser: ET.XMLPullParser) -> Iterator[dict[str, Any]]:
-    for _, elem in parser.read_events():
-        if _local(elem.tag) == "Event":
+def _drain(parser: ET.XMLPullParser[ET.Element]) -> Iterator[dict[str, Any]]:
+    for item in parser.read_events():
+        elem: object = item[-1]  # only "end" events are requested: an Element
+        if isinstance(elem, ET.Element) and _local(elem.tag) == "Event":
             yield _event_to_dict(elem)
             elem.clear()
 
@@ -141,7 +143,7 @@ ACCOUNT_FIELDS = {"sourceuser", "targetuser", "user", "subjectusername", "target
 HOST_FIELDS = {"computer", "hostname", "workstationname"}
 
 
-def _whole(name: str) -> re.Pattern:
+def _whole(name: str) -> re.Pattern[str]:
     """Whole-name match: host "PC" must not touch "pcasvc.dll"."""
     return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", re.IGNORECASE)
 
@@ -161,10 +163,10 @@ class Pseudonymizer:
             raise ExportError("pseudonymisation key is empty")
         self._key = key
         self._names: dict[str, tuple[str, str]] = {}  # lower name -> (kind, original)
-        self._patterns: list[tuple[re.Pattern, str]] | None = None
+        self._patterns: list[tuple[re.Pattern[str], str]] | None = None
 
     def token(self, kind: str, value: str) -> str:
-        digest = hmac.new(self._key, f"{kind}:{value.strip().lower()}".encode("utf-8"), hashlib.sha256)
+        digest = hmac.new(self._key, f"{kind}:{value.strip().lower()}".encode(), hashlib.sha256)
         return f"{kind}-{digest.hexdigest()[:12]}"
 
     def key_id(self) -> str:
@@ -214,7 +216,7 @@ class Pseudonymizer:
     def host(self, value: str) -> str:
         return self.token("host", value.split(".", 1)[0])  # same token for WS01 and WS01.corp.example
 
-    def _name_patterns(self) -> list[tuple[re.Pattern, str]]:
+    def _name_patterns(self) -> list[tuple[re.Pattern[str], str]]:
         if self._patterns is None:
             items = sorted(self._names.values(), key=lambda kv: len(kv[1]), reverse=True)
             self._patterns = [(_whole(name), self.host(name) if kind == "host" else self.token(kind, name))
@@ -223,7 +225,8 @@ class Pseudonymizer:
 
     def text(self, value: str) -> str:
         value = _PROFILE.sub(
-            lambda m: m.group(0) if m.group(2).lower() in _KEEP_PROFILES else m.group(1) + self.token("user", m.group(2)),
+            lambda m: (m.group(0) if m.group(2).lower() in _KEEP_PROFILES
+                       else m.group(1) + self.token("user", m.group(2))),
             value)
         value = _ACCOUNT_SID.sub(lambda m: self.token("sid", m.group(0)), value)
         for pattern, replacement in self._name_patterns():
@@ -323,17 +326,16 @@ def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseud
 
     tmp = out.with_suffix(out.suffix + ".part")
     count = 0
-    written: Counter = Counter()
+    written: Counter[str] = Counter()
     first = last = None
     try:
         with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-            for event in iter_xml_events(src):
-                when = event_time(event)
+            for original in iter_xml_events(src):
+                when = event_time(original)
                 if when is not None:
                     first = when if first is None else min(first, when)
                     last = when if last is None else max(last, when)
-                if pseudonymizer is not None:
-                    event = pseudonymizer.event(event)
+                event = pseudonymizer.event(original) if pseudonymizer is not None else original
                 if event.get("Computer"):
                     written[event["Computer"]] += 1
                 fh.write(json.dumps(event, ensure_ascii=False) + "\n")

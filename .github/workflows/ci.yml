@@ -1,0 +1,120 @@
+# Quality gate for RuleGate itself. Third-party actions are pinned to full commit SHAs
+# (the tag is in the comment); the token is read-only and never persisted to disk.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, types, coverage, mutation check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install locked dependencies (hash-checked)
+        run: |
+          python -m pip install --require-hashes -r requirements/ci.txt
+          python -m pip install --no-deps -e .
+      - name: Ruff
+        run: ruff check src tests tools
+      - name: Mypy (strict)
+        run: mypy
+      - name: Tests with coverage (95% of lines and branches combined)
+        run: python -m pytest --cov=rulegate --cov-branch --cov-report=term --cov-fail-under=95
+      - name: Targeted mutation check
+        run: python tools/mutation_check.py
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install detect-secrets (hash-checked)
+        run: python -m pip install --require-hashes -r requirements/ci.txt -r requirements/secrets.txt
+      - name: Every tracked file against the baseline (fails on any new finding)
+        run: git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
+
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install locked dependencies (hash-checked)
+        run: |
+          python -m pip install --require-hashes -r requirements/ci.txt
+          python -m pip install --no-deps -e .
+      - name: Tests
+        run: python -m pytest -q
+
+  package:
+    name: Build, install from the wheel, run the demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --require-hashes -r requirements/ci.txt
+          python -m build --outdir dist
+      - name: Install the wheel in a clean virtual environment (path with a space)
+        run: |
+          python -m venv "clean venv"
+          "clean venv/bin/python" -m pip install --require-hashes -r requirements/runtime.txt
+          "clean venv/bin/python" -m pip install --no-deps dist/*.whl
+          "clean venv/bin/rulegate" --version
+      - name: Deterministic demo (every case must reach its expected verdict)
+        run: '"clean venv/bin/rulegate" demo --out "demo out"'
+      - name: A regression fails (exit code 1 expected)
+        run: |
+          set +e
+          "clean venv/bin/rulegate" --config "demo out/rulegate-demo.yaml" compare \
+            --baseline "demo out/rules/baseline.yml" --candidate "demo out/rules/drop-full-access-mask.yml"
+          code=$?
+          set -e
+          echo "exit code: $code"
+          test "$code" -eq 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: rulegate-dist-and-demo
+          path: |
+            dist/
+            demo out/reports/
+          if-no-files-found: error
+          retention-days: 14

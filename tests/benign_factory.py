@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 
 import yaml
-
 from conftest import ROOT
 
 CHANNEL = "Microsoft-Windows-Sysmon/Operational"
@@ -65,7 +64,7 @@ def write_corpus(tmp_path: Path, datasets: list[dict]) -> Path:
                  "discarded": ds.get("discarded", False)}
         window = ds.get("window", WINDOW)
         if window is not None:
-            entry["window"] = window
+            entry["window"] = dict(window)  # a shared dict would be written as a YAML alias, which is refused
         entries.append(entry)
     manifest = tmp_path / "benign_manifest.yaml"
     manifest.write_text(yaml.safe_dump({"data_dir": str(data_dir), "datasets": entries}), encoding="utf-8")
@@ -75,7 +74,8 @@ def write_corpus(tmp_path: Path, datasets: list[dict]) -> Path:
 def config(manifest: Path | None, gating: Path, reference: Path, attack: bool = False) -> dict:
     """Load the real rulegate.yaml with absolute paths and the given rules and corpus."""
     cfg = copy.deepcopy(yaml.safe_load((ROOT / "rulegate.yaml").read_text(encoding="utf-8")))
-    cfg["manifests"] = [str(ROOT / m) for m in cfg["manifests"]] if attack else []
+    # The v0.2 lab-protocol tests use the original OTRF dev manifest only.
+    cfg["manifests"] = [str(ROOT / "datasets" / "attack" / "manifest.yaml")] if attack else []
     cfg["cache_dir"] = str(ROOT / cfg["cache_dir"])
     cfg["rules"] = {"gating": str(gating), "reference": str(reference)}
     cfg["benign"]["manifests"] = [str(manifest)] if manifest else []

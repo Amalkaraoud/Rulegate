@@ -1,0 +1,38 @@
+# DEV scenarios: EVTX-to-MITRE-Attack by Michel de Crevoisier (CC0 1.0).
+# Dev means these files may be inspected while tuning a rule.
+
+source: EVTX-to-MITRE-Attack
+source_url: https://github.com/mdecrevoisier/EVTX-to-MITRE-Attack
+license: CC0 1.0 Universal
+redistribution: allowed without conditions; downloaded at runtime for consistency
+commit: 474856008f037ccd42753f02a631b42690195829
+base_url: https://raw.githubusercontent.com/mdecrevoisier/EVTX-to-MITRE-Attack/474856008f037ccd42753f02a631b42690195829/
+split: dev
+environment: offsec.lan lab
+
+scenarios:
+  - id: e2m-mimikatz-lsass-dump
+    path: TA0006-Credential Access/T1003-Credential dumping/ID10-Mimikatz LSASS process dump.evtx
+    file: e2m-mimikatz-lsass-dump.evtx
+    sha256: 3d81a6b0443c91daa4837ef67abf9b2d417d7001db90fb0cbe34f1808ee2f171
+    source_type: public_attack
+    technique: T1003.001
+    title: Mimikatz LSASS process dump
+    cluster: offsec/FS03
+    label_source: file name (Mimikatz LSASS process dump)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\mimikatz.exe'
+
+  - id: e2m-lsassy-comsvcs
+    path: TA0006-Credential Access/T1003-Credential dumping/ID1-LSASS dump with LSASSY (SYSMON).evtx
+    file: e2m-lsassy-comsvcs.evtx
+    sha256: 29a1c8656a78c0172317b9d58e3c037dd9c5d8b823e2495140b7771cf1cc384b
+    source_type: public_attack
+    technique: T1003.001
+    title: lsassy remote LSASS dump (rundll32 comsvcs)
+    cluster: offsec/FS03
+    label_source: file name (LSASS dump with LSASSY)
+    expected:
+      - TargetImage|endswith: '\lsass.exe'
+        SourceImage|endswith: '\rundll32.exe'

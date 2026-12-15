@@ -1,0 +1,312 @@
+"""Command line: exit codes, report files, dataset commands. Runs on synthetic demo data
+and a local file:// mirror; nothing is downloaded."""
+
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+
+import pytest
+import yaml
+from conftest import ROOT
+
+from rulegate import __version__, cli, demo
+from rulegate.cli import main
+
+
+@pytest.fixture
+def demo_dir(tmp_path):
+    out = tmp_path / "demo dir"
+    cfg_path = demo.build_data(out)
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["rules"] = {"gating": (out / "gating").as_posix()}
+    (out / "gating").mkdir()
+    (out / "gating" / "baseline.yml").write_text((out / "rules" / "baseline.yml").read_text())
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    assert main(["--config", str(cfg_path), "datasets", "fetch", "--attack-only"]) == 0
+    return out, cfg_path
+
+
+def run(cfg_path, *args):
+    return main(["--config", str(cfg_path), *args])
+
+
+def test_version_and_help(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0 and capsys.readouterr().out.strip() == f"rulegate {__version__}"
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "0 PASS, 1 FAIL, 2 ERROR, 3 INCONCLUSIVE" in capsys.readouterr().out
+
+
+def test_module_entry_point():
+    done = subprocess.run([sys.executable, "-m", "rulegate", "--version"], capture_output=True, text=True,
+                          check=False, cwd=ROOT)
+    assert done.returncode == 0 and done.stdout.strip() == f"rulegate {__version__}"
+
+
+def test_compare_exit_codes_and_reports(demo_dir, capsys, monkeypatch, tmp_path):
+    out, cfg = demo_dir
+    rules = out / "rules"
+    base = str(rules / "baseline.yml")
+    expected = {"tighten-backup-agent": 0, "drop-full-access-mask": 1, "field-name-typo": 2,
+                "broaden-new-benign-alerts": 3}
+    for name, code in expected.items():
+        assert run(cfg, "compare", "--baseline", base, "--candidate", str(rules / f"{name}.yml")) == code
+    capsys.readouterr()
+    assert run(cfg, "compare", "--baseline", base, "--candidate", str(rules / "broaden-new-benign-alerts.yml"),
+               "--inconclusive-policy", "warn", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["verdict"] == "INCONCLUSIVE"
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert run(cfg, "compare", "--baseline", base, "--candidate", str(rules / "drop-full-access-mask.yml"),
+               "--report-dir", str(tmp_path / "reports"), "--format", "md,json,sarif", "--github-summary") == 1
+    assert sorted(p.name for p in (tmp_path / "reports").iterdir()) == ["compare.json", "compare.md",
+                                                                        "compare.sarif"]
+    assert summary.read_text().startswith("### RuleGate: FAIL")
+    # report: re-render a saved JSON result
+    saved = tmp_path / "reports" / "compare.json"
+    assert run(cfg, "report", str(saved), "--format", "html", "--out", str(tmp_path / "r.html")) == 0
+    assert "<!DOCTYPE html>" in (tmp_path / "r.html").read_text()
+    capsys.readouterr()
+    assert run(cfg, "report", str(saved), "--format", "summary") == 0
+    assert "RuleGate: FAIL" in capsys.readouterr().out
+    bad = tmp_path / "old.json"
+    bad.write_text(json.dumps({"schema": "x"}))
+    assert run(cfg, "report", str(bad), "--format", "md") == 2
+
+
+def test_compare_against_a_git_revision(demo_dir, tmp_path):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    rule = repo / "rule.yml"
+    rule.write_text((out / "rules" / "baseline.yml").read_text())
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "baseline"], check=True)
+    rule.write_text((out / "rules" / "drop-full-access-mask.yml").read_text())
+    assert run(cfg, "compare", "--candidate", str(rule), "--baseline-ref", "HEAD", "--repo", str(repo)) == 1
+
+
+@pytest.mark.parametrize("args, message", [
+    (["compare", "--candidate", "missing.yml", "--baseline", "x.yml"], "candidate rule"),
+    (["compare", "--candidate", "{base}"], "exactly one of"),
+    (["compare", "--candidate", "{base}", "--baseline", "nope.yml"], "baseline rule"),
+    (["evaluate", "nope.yml"], "rule file nope.yml not found"),
+    (["report", "{base}", "--format", "md"], "Expecting value"),
+])
+def test_user_errors_exit_2(demo_dir, capsys, args, message):
+    out, cfg = demo_dir
+    base = str(out / "rules" / "baseline.yml")
+    assert run(cfg, *[a.replace("{base}", base) for a in args]) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_missing_config_and_empty_gating_folder(tmp_path, capsys):
+    assert main(["--config", str(tmp_path / "none.yaml"), "evaluate"]) == 2
+    assert "not found" in capsys.readouterr().err
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(yaml.safe_dump({"rules": {"gating": str(tmp_path / "empty")}}))
+    assert main(["--config", str(cfg), "evaluate"]) == 2
+    assert "no rule found" in capsys.readouterr().err
+    cfg.write_text("- a list\n")
+    assert main(["--config", str(cfg), "evaluate"]) == 2
+    assert "not a YAML mapping" in capsys.readouterr().err
+
+
+def test_evaluate_default_gating_folder_and_dev(demo_dir, tmp_path):
+    _out, cfg = demo_dir
+    assert run(cfg, "evaluate", "--report-dir", str(tmp_path / "r")) == 2  # synthetic: recall ERROR
+    assert (tmp_path / "r" / "evaluate.html").exists()
+    assert run(cfg, "evaluate", "--dev") == 2
+    assert run(cfg, "evaluate", "--format", "pdf", "--report-dir", str(tmp_path / "x")) == 2
+
+
+def test_validate(demo_dir, capsys):
+    out, cfg = demo_dir
+    assert run(cfg, "validate", str(out / "rules" / "baseline.yml")) == 0
+    assert run(cfg, "validate", str(out / "rules" / "baseline.yml"), str(out / "rules" / "field-name-typo.yml"),
+               str(out / "missing.yml")) == 2
+    text = capsys.readouterr().out
+    assert "OK     " in text and "GrantedAcess" in text and "file not found" in text
+    case = out / "case.yml"
+    case.write_text((out / "rules" / "baseline.yml").read_text().replace("GrantedAccess", "grantedaccess"))
+    assert main(["--config", str(out / "absent.yaml"), "validate", str(case)]) == 0
+    assert "field case differs" in capsys.readouterr().out
+
+
+def test_doctor(demo_dir, tmp_path, capsys):
+    _out, cfg = demo_dir
+    assert run(cfg, "doctor") == 0
+    text = capsys.readouterr().out
+    assert "ok     pysigma" in text and "attack scenarios: 4 pinned, 4 in cache" in text
+    assert main(["--config", str(tmp_path / "none.yaml"), "doctor"]) == 0
+    assert "not found" in capsys.readouterr().out
+    broken = tmp_path / "broken.yaml"
+    broken.write_text(yaml.safe_dump({"gate": {"nope": 1}}))
+    assert main(["--config", str(broken), "doctor"]) == 2
+    assert "unknown gate setting" in capsys.readouterr().out
+
+
+def test_doctor_reports_missing_packages(demo_dir, monkeypatch, capsys):
+    _out, cfg = demo_dir
+    from importlib import metadata
+    real = metadata.version
+
+    def fake(name):
+        if name in ("pysigma", "evtx"):
+            raise metadata.PackageNotFoundError(name)
+        return real(name)
+    monkeypatch.setattr(metadata, "version", fake)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert run(cfg, "doctor") == 2
+    text = capsys.readouterr().out
+    assert "ERROR  pysigma: not installed" in text and "pip install 'rulegate[evtx]'" in text
+
+
+def _public_mirror(tmp_path):
+    remote = tmp_path / "mirror"
+    remote.mkdir()
+    payload = (ROOT / "tests" / "fixtures" / "evtx" / "e2m-lsassy-comsvcs.evtx").read_bytes()
+    archive = remote / "a.tgz"
+    with tarfile.open(archive, "w:gz") as tf:
+        info = tarfile.TarInfo("Microsoft-Windows-Sysmon%4Operational.evtx")
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    (remote / "b.tgz").write_bytes(archive.read_bytes())
+    sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+    manifest = tmp_path / "public.yaml"
+    manifest.write_text(yaml.safe_dump({
+        "source": "fixture", "license": "CC0-1.0", "category": "presumed_benign", "base_url": remote.as_uri(),
+        "member": "Microsoft-Windows-Sysmon%4Operational.evtx",
+        "assets": [{"id": "a", "file": "a.tgz", "sha256": sha, "host": "FS03", "split": "test"},
+                   {"id": "b", "file": "b.tgz", "sha256": sha, "host": "FS04", "split": "dev"}]}))
+    return manifest
+
+
+def test_dataset_commands(demo_dir, tmp_path, capsys):
+    out, cfg_path = demo_dir
+    cfg = yaml.safe_load(cfg_path.read_text())
+    cfg["benign"]["public_manifests"] = [str(_public_mirror(tmp_path))]
+    cfg["benign"]["public_cache_dir"] = str(tmp_path / "public cache")
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    assert run(cfg_path, "datasets", "list") == 0
+    listing = capsys.readouterr().out
+    assert "demo-procdump-full-access" in listing and "fixture (CC0-1.0, presumed_benign" in listing
+    assert run(cfg_path, "datasets", "size") == 0
+    assert "benign archives" in capsys.readouterr().out
+    assert run(cfg_path, "datasets", "verify") == 2  # benign archive not fetched yet
+    assert run(cfg_path, "datasets", "fetch", "--split", "test") == 0
+    assert run(cfg_path, "datasets", "verify", "--split", "test") == 0
+    assert "pending    a: archive ok" in capsys.readouterr().out
+    assert run(cfg_path, "datasets", "prepare", "--split", "test") == 0
+    assert "prepared   a: 14 records, 1 eligible" in capsys.readouterr().out
+    assert run(cfg_path, "datasets", "verify", "--split", "test") == 0
+    assert "ok         a (prepared, 1 eligible events)" in capsys.readouterr().out
+    assert run(cfg_path, "datasets", "prepare", "--split", "dev") == 2  # b was never fetched
+    assert run(cfg_path, "datasets", "fetch") == 0
+    assert run(cfg_path, "datasets", "prepare", "--delete-archives") == 0
+    assert not (tmp_path / "public cache" / "archives" / "a.tgz").exists()
+    (out / "cache" / "demo-comsvcs-minidump.jsonl").write_text("tampered")
+    assert run(cfg_path, "datasets", "verify", "--attack-only") == 2
+    assert "does not match its pin" in capsys.readouterr().err
+    assert run(cfg_path, "fetch") == 0  # the v0.2 alias downloads a fresh, verified copy
+    assert run(cfg_path, "datasets", "verify", "--attack-only") == 0
+
+
+def test_demo_command(tmp_path, capsys):
+    assert main(["demo", "--out", str(tmp_path / "demo out"), "--format", "md,json"]) == 0
+    assert "demo OK" in capsys.readouterr().out
+    assert (tmp_path / "demo out" / "reports" / "tighten-backup-agent.json").exists()
+
+
+def test_unexpected_errors_and_interrupts_never_pass(monkeypatch, capsys):
+    def boom(args):
+        raise RuntimeError("disk on fire")
+
+    def stop(args):
+        raise KeyboardInterrupt
+    monkeypatch.setitem(cli.COMMANDS, "doctor", boom)
+    assert main(["doctor"]) == 2
+    assert "RuntimeError: disk on fire" in capsys.readouterr().err
+    monkeypatch.setitem(cli.COMMANDS, "doctor", stop)
+    assert main(["doctor"]) == 130
+
+
+def _git_repo(path, files):
+    git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    for name, text in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(text, encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    subprocess.run([*git, "tag", "base"], check=True)
+
+    def commit(changes, message="change"):
+        for name, text in changes.items():
+            if text is None:
+                subprocess.run([*git, "rm", "-q", name], check=True)
+            else:
+                (path / name).write_text(text, encoding="utf-8")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", message], check=True)
+    return git, commit
+
+
+def test_ci_gates_every_changed_rule_and_a_regression_fails(demo_dir, tmp_path, capsys, monkeypatch):
+    out, cfg = demo_dir
+    rules = out / "rules"
+    repo = tmp_path / "détections repo"  # non-ASCII on purpose: Git output is UTF-8 on Windows too
+    repo.mkdir()
+    base = (rules / "baseline.yml").read_text()
+    git, commit = _git_repo(repo, {"rules/lsass.yml": base, "rules/other.yml": base, "README.md": "x"})
+    args = ["ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules")]
+    assert run(cfg, *args) == 0
+    assert "nothing to gate" in capsys.readouterr().out
+    commit({"README.md": "y"})
+    assert run(cfg, *args) == 0  # a change outside the rules folder gates nothing
+    commit({"rules/lsass.yml": (rules / "tighten-backup-agent.yml").read_text()})
+    assert run(cfg, *args, "--report-dir", str(tmp_path / "r"), "--format", "md") == 0
+    assert (tmp_path / "r" / "compare-lsass.md").exists()
+    commit({"rules/other.yml": (rules / "drop-full-access-mask.yml").read_text()}, "drop a mask")
+    capsys.readouterr()
+    assert run(cfg, *args) == 1  # the regression fails the pull request
+    assert "FAIL" in capsys.readouterr().out
+    subprocess.run([*git, "mv", "rules/lsass.yml", "rules/renamed.yml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "rename"], check=True)
+    capsys.readouterr()
+    assert run(cfg, *args, "--json") == 1
+    printed = capsys.readouterr().out
+    assert "rules/lsass.yml" in printed and "rules/renamed.yml" in printed  # compared with its old name
+    commit({"rules/other.yml": None}, "delete")
+    capsys.readouterr()
+    assert run(cfg, *args) == 1
+    assert "other.yml: deleted" in capsys.readouterr().out
+
+
+def test_ci_refuses_bad_revisions_and_folders(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_repo(repo, {"rules/a.yml": (out / "rules" / "baseline.yml").read_text()})
+    base = ["ci", "--repo", str(repo), "--rules-dir", str(repo / "rules")]
+    assert run(cfg, *base, "--base-ref=--output=/tmp/x") == 2
+    assert "invalid Git revision" in capsys.readouterr().err
+    assert run(cfg, *base, "--base-ref", "no-such-ref") == 2
+    assert "git diff against" in capsys.readouterr().err
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(tmp_path / "none"), "--rules-dir", str(tmp_path)) == 2
+    assert "not a Git work tree" in capsys.readouterr().err
+
+
+def test_compare_refuses_an_option_as_revision(demo_dir, capsys):
+    out, cfg = demo_dir
+    assert run(cfg, "compare", "--candidate", str(out / "rules" / "baseline.yml"), "--baseline-ref=-p") == 2
+    assert "invalid Git revision" in capsys.readouterr().err

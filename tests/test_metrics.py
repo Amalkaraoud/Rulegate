@@ -1,8 +1,10 @@
 import pytest
+from conftest import ROOT
 
 from rulegate.evaluate import load_config
 from rulegate.metrics import (
     FP_NO_CORPUS,
+    Recall,
     concentration,
     fp_status,
     matches,
@@ -11,8 +13,6 @@ from rulegate.metrics import (
     recall,
     score_scenario,
 )
-
-from conftest import ROOT
 
 EXPECTED = [{
     "EventID": 10,
@@ -47,9 +47,21 @@ def test_recall_shows_fraction_and_percentage():
     rc = recall(hits)
     assert rc.fraction == "2/3"
     assert rc.display() == "2/3 (66.7%)"
-    assert rc.status(0.85) == "FAIL"
-    assert recall(hits[:2]).status(0.85) == "PASS"
+    assert rc.status(0.85) == "INCONCLUSIVE"  # upper bound 0.983: 3 scenarios prove nothing
+    assert recall(hits[:2]).status(0.85) == "INCONCLUSIVE"  # 2/2, lower bound 0.224
     assert recall([]).status(0.85) == "N/A"
+
+
+@pytest.mark.parametrize("detected, applicable, expected", [
+    (19, 19, "PASS"),          # lower bound 0.854131 >= 0.85: the smallest all-detected PASS
+    (18, 18, "INCONCLUSIVE"),  # lower bound 0.846682
+    (0, 5, "FAIL"),            # upper bound 0.4507 < 0.85
+    (5, 10, "FAIL"),           # upper bound 0.7776
+    (15, 16, "INCONCLUSIVE"),  # bounds 0.7360 to 0.9968
+])
+def test_recall_status_uses_exact_one_sided_bounds(detected, applicable, expected):
+    rc = Recall(detected, applicable)
+    assert rc.status(0.85) == expected
 
 
 def test_thresholds_are_read_from_config():
@@ -68,12 +80,14 @@ def test_fp_small_corpus_is_inconclusive_with_rule_of_three_bound():
     assert fp.upper_bound_per_10k == pytest.approx(3.0, abs=0.01)  # ~3/N per event
 
 
-def test_fp_option_a_boundaries_are_exact():
+def test_fp_boundaries_use_the_poisson_bounds():
     assert fp_status(0, 14_999, 2, 15000).status == "INCONCLUSIVE (N=14999 < 15000)"
-    assert fp_status(3, 15_000, 2, 15000).status == "PASS"  # exactly 2.0 per 10k
-    assert fp_status(4, 15_000, 2, 15000).status == "FAIL"  # 2.67 per 10k
-    assert fp_status(4, 20_000, 2, 15000).status == "PASS"  # 2.0 per 10k
-    assert fp_status(5, 20_000, 2, 15000).status == "FAIL"  # 2.5 per 10k
+    assert fp_status(0, 15_000, 2, 15000).status == "PASS"  # upper 1.997 per 10k
+    assert fp_status(3, 15_000, 2, 15000).status.startswith("INCONCLUSIVE")  # 0.55 to 5.17
+    assert fp_status(6, 15_000, 2, 15000).status.startswith("INCONCLUSIVE")  # lower 1.74
+    assert fp_status(7, 15_000, 2, 15000).status == "FAIL"  # lower 2.19 per 10k
+    assert fp_status(1, 20_000, 2, 15000).status.startswith("INCONCLUSIVE")  # upper 2.37 per 10k
+    assert fp_status(1, 30_000, 2, 15000).status == "PASS"  # upper 1.58 per 10k
 
 
 def test_fp_invalid_corpus_is_inconclusive_even_when_large():
@@ -90,11 +104,12 @@ def test_poisson_bounds_match_protocol_table(k, upper, lower):
     assert poisson_lower(k) == pytest.approx(lower, abs=0.006)
 
 
-def test_poisson_bounds_are_indicators_only():
-    # A = 3 on N = 15,000: PASS although the upper bound is above the threshold.
+def test_three_matches_on_15000_no_longer_pass_audit_point_6():
+    # A = 3 on N = 15,000: the point estimate is exactly the budget, the upper bound is not.
     fp = fp_status(3, 15_000, 2, 15000)
-    assert fp.status == "PASS"
+    assert fp.per_10k == 2.0
     assert fp.upper_bound_per_10k == pytest.approx(5.17, abs=0.01)
+    assert fp.status != "PASS"
 
 
 def test_concentration_flags_single_source():

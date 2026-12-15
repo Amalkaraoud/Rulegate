@@ -1,0 +1,14 @@
+include LICENSE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md rulegate.yaml action.yml uv.lock
+graft tests
+graft datasets
+graft rules
+graft docs
+graft lab
+graft requirements
+graft tools
+graft examples
+prune tests/**/__pycache__
+global-exclude *.py[cod]
+# lab host records and collection notes stay local even when they sit in lab/ untracked
+global-exclude *.host.json
+exclude lab/RuleGate-collecte-courte.txt

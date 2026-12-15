@@ -5,14 +5,13 @@ import json
 
 import pytest
 import yaml
+from benign_factory import DEFENDER, config, lsass_event
+from conftest import ROOT
 
 import rulegate.engine
 from rulegate.__main__ import main
 from rulegate.benign import load_benign_manifest
 from rulegate.sizing import load_pilot_manifest, render_sizing, size_pilot, sizing_exit_code
-
-from benign_factory import DEFENDER, config, lsass_event
-from conftest import ROOT
 
 
 def host_events(host, eligible, with_control=False):

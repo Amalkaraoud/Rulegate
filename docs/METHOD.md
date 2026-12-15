@@ -1,3 +1,6 @@
+> **Version note.** This is the v0.1/v0.2 recall method (point estimate on 3 scenarios). It is
+> superseded by [METHODOLOGY.md](METHODOLOGY.md) and kept for the record.
+
 # RuleGate measurement method (v0.1)
 
 RuleGate answers one question per rule: *on pinned, public attack recordings, does this

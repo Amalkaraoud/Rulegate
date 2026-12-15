@@ -1,0 +1,70 @@
+# Public benign corpus: NextronSystems evtx-baseline, release v0.8.2 (presumed benign).
+#
+# One archive per host. `rulegate datasets fetch` downloads each archive and checks its
+# SHA-256; `rulegate datasets prepare` extracts only the Sysmon log, keeps the events of
+# the common denominator and writes them once under <cache_dir>/prepared/. Nothing from
+# these archives is committed or executed.
+#
+# Category presumed_benign: curated by the vendor, not validated by RuleGate's user. Some
+# activity is security tooling (THOR, Process Explorer, an antivirus installer). RuleGate
+# never returns PASS on this corpus; it can show a FAIL (alerts on presumed-benign
+# activity) or INCONCLUSIVE. See docs/research/DATASETS.md section 2.5.
+#
+# Split, fixed before any rule change: hosts with few eligible events are dev (inspectable
+# while tuning a rule), the three largest are test (judged after the rule is frozen).
+# Download sizes: dev 243 MB, test 379 MB.
+
+source: NextronSystems evtx-baseline
+source_url: https://github.com/NextronSystems/evtx-baseline
+license: Apache-2.0
+release: v0.8.2
+category: presumed_benign
+base_url: https://github.com/NextronSystems/evtx-baseline/releases/download/v0.8.2/
+member: Microsoft-Windows-Sysmon%4Operational.evtx
+notes: >-
+  win11-client: the EVTX reader stops at record 1,725,103 (corrupt BinXML in the last chunk);
+  reported as a data-quality note by `rulegate datasets prepare`.
+
+assets:
+  - id: evtx-baseline-win7-x86
+    file: win7-x86.tgz
+    sha256: e755f3cd48f8a3dc8877c46622339cd44fa0929981fcfd79ada63c2bafb62b9f
+    size: 11109250
+    host: evtx-PC
+    split: dev
+  - id: evtx-baseline-win2022-evtx
+    file: win2022-evtx.tgz
+    sha256: 29406757f9761b56372d40550c9bef4eb2bf82ec21ba15115910742b03c4aab2
+    size: 27433731
+    host: WIN-TKC15D7KHUR
+    split: dev
+  - id: evtx-baseline-win10-client
+    file: win10-client.tgz
+    sha256: d48f1b328d48db6c6dfaa9b6e232dbb454d93e833c6e1248efc0faf690b6808e
+    size: 70844052
+    host: DESKTOP-A8CALR3
+    split: dev
+  - id: evtx-baseline-win11-client
+    file: win11-client.tgz
+    sha256: 6caab8391ac3cf7135e2fd5f545c7b116a2b445ec061f83d05873f8081ff0202
+    size: 133144670
+    host: DESKTOP-6D0DBMB
+    split: dev
+  - id: evtx-baseline-win2022-ad
+    file: win2022-ad.tgz
+    sha256: dde89557c8dd19756d1fb4797f566aaa94509847c2740968bf04b5bea0b34ec1
+    size: 65991035
+    host: WIN-FPV0DSIC9O6
+    split: test
+  - id: evtx-baseline-win11-client-2023
+    file: win11-client-2023.tgz
+    sha256: 739079e63fc8a81d0b20eff6ee76b2f104a0cf6df115802c9bca128417c1e117
+    size: 169460461
+    host: WinDev2310Eval
+    split: test
+  - id: evtx-baseline-win2022-azure
+    file: win2022-0-20348-azure.tgz
+    sha256: 4b3337d857f8e03273f831ad25db75e02a5a8b26b5ec14bb63727459250a5a73
+    size: 143223928
+    host: Agamemnon
+    split: test

@@ -6,26 +6,24 @@ import datetime as dt
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from . import __version__
 from .benign import Corpus, load_corpus
-from .datasets import DatasetError, Scenario, cached_path, iter_events, load_manifest
+from .datasets import Scenario, cached_path, iter_events, load_manifest
 from .engine import convert_rule, load_events, load_rule, run_rule
 from .metrics import concentration, fp_status, recall, score_scenario
+from .safeio import load_yaml_file
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a YAML mapping")
+    return data
 
 
 def attack_scenarios(cfg: dict[str, Any]) -> list[Scenario]:
-    scenarios = [s for m in cfg["manifests"] for s in load_manifest(m)]
-    for s in scenarios:
-        if s.source_type == "benign_lab":
-            raise DatasetError(f"{s.id}: benign_lab datasets belong under benign.manifests, "
-                               "where the common denominator is applied")
-    return scenarios
+    """Scenarios of every attack manifest; load_manifest refuses benign_lab entries."""
+    return [s for m in cfg["manifests"] for s in load_manifest(m)]
 
 
 def prepare_rules(cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -41,7 +39,7 @@ def prepare_rules(cfg: dict[str, Any]) -> list[dict[str, Any]]:
             entry["title"] = rule.title
             entry["_tags"] = {str(t).lower() for t in rule.tags}
             entry["_queries"] = convert_rule(path)
-        except Exception as exc:  # report, do not crash the whole run
+        except Exception as exc:  # noqa: BLE001 # report, do not crash the whole run
             entry["error"] = f"{type(exc).__name__}: {exc}"
         rules.append(entry)
     return rules
@@ -59,7 +57,7 @@ def measure_attack(cfg: dict[str, Any], rules: list[dict[str, Any]]) -> list[dic
                 continue
             try:
                 alerts = run_rule(conn, entry["file"], entry["_queries"])
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 # reported as ERROR, never a PASS
                 entry["error"] = f"{type(exc).__name__} on {s.id}: {exc}"
                 continue
             entry["_scored"].setdefault(s.source_type, []).append(score_scenario(s.id, alerts, s.expected))
@@ -84,7 +82,7 @@ def measure_benign(corpus: Corpus | None, rules: list[dict[str, Any]], th: dict[
         try:
             alerts = run_rule(conn, entry["file"], entry["_queries"])
             outside = run_rule(conn_out, entry["file"], entry["_queries"]) if conn_out else []
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 # reported as ERROR, never a PASS
             entry["error"] = f"{type(exc).__name__} on benign corpus: {exc}"
             entry["fp"] = vars(fp_status(0, corpus.n, th["fp_per_10k_max"], th["min_benign_events"],
                                          invalid_reason="rule error"))
@@ -112,20 +110,30 @@ def finalize_recall(rules: list[dict[str, Any]], th: dict[str, Any]) -> None:
 
 
 def compute_exit_code(rules: list[dict[str, Any]]) -> int:
-    """1 if a gating rule errors, fails recall on public_attack, or has FP FAIL; else 0.
+    """Worst outcome over the gating rules: 2 ERROR, 1 FAIL, 3 INCONCLUSIVE, 0 PASS.
 
-    Missing public_attack recall fails closed. FP INCONCLUSIVE does not block (v0.2).
-    Reference rules never affect the exit code.
+    A rule error or a missing public_attack recall is an ERROR (never a PASS). Recall and
+    FP INCONCLUSIVE now exit 3: v0.2 let FP INCONCLUSIVE through with exit 0 (audit
+    point 6). Reference rules never affect the exit code.
     """
+    worst = 0
+    order = {0: 0, 3: 1, 1: 2, 2: 3}
     for entry in rules:
         if entry["role"] != "gating":
             continue
         real = entry["by_source"].get("public_attack")
-        if entry["error"] or real is None or real["recall_status"] != "PASS":
-            return 1
-        if entry.get("fp", {}).get("status") == "FAIL":
-            return 1
-    return 0
+        if entry["error"] or real is None or real.get("recall_status") in (None, "N/A"):
+            code = 2
+        else:
+            statuses = [real["recall_status"], str(entry.get("fp", {}).get("status", "INCONCLUSIVE"))]
+            if any(s == "FAIL" for s in statuses):
+                code = 1
+            elif any(s.startswith("INCONCLUSIVE") for s in statuses):
+                code = 3
+            else:
+                code = 0
+        worst = max(worst, code, key=lambda c: order[c])
+    return worst
 
 
 def evaluate(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -138,7 +146,7 @@ def evaluate(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "title": "T1003.001 LSASS memory access (Sysmon EID 10)",
         "version": __version__,
-        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "thresholds": th,
         "scenarios": scenarios,
         "benign": corpus.summary() if corpus is not None else {"present": False},
