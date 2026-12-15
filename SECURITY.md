@@ -29,6 +29,8 @@ archives and EVTX files, Git revisions, and JSON results. Examples of reportable
 - a dataset accepted without matching its SHA-256 pin;
 - a download that ignores the size limit or a non-HTTPS scheme being followed;
 - a command-line option injected into `git` through a revision name;
+- a YAML input that is accepted with aliases or above the 1 MiB limit, or a converted rule query
+  that can write to SQLite or read anything but the events table;
 - script or external content executed by the HTML report;
 - a wrong input producing PASS instead of ERROR.
 

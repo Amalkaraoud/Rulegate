@@ -34,6 +34,10 @@ Follow-up of the technical audit of commit 543afb4 (see docs/AUDIT_FOLLOWUP.md).
   strict `mypy`, branch coverage gate, property tests and `tools/mutation_check.py`.
 - Documentation in English: CLI reference, methodology, evaluation, datasets, tool comparison,
   threat model, security policy, ADRs, limitations, roadmap, benchmarks.
+- Safe reading of untrusted inputs (ported from the v0.2 validator work): YAML aliases are refused
+  in rules, manifests and configuration files, files above 1 MiB and non-UTF-8 files are refused
+  with a clear message, and converted rule queries run under a read-only SQLite authorizer.
+- CI `secrets` job: hash-pinned `detect-secrets` against an empty `.secrets.baseline`.
 
 ### Changed
 
