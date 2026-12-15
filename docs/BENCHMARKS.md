@@ -1,4 +1,4 @@
-# Benchmarks (v0.3)
+# Benchmarks (v0.3, updated for 0.3.1)
 
 Measured on 2026-12-15 on a Linux container with 4 vCPU (Intel Xeon, 2.3 GHz) and 15 GB of RAM,
 Python 3.13, warm file cache. Time is wall-clock; memory is the peak resident set size of the
@@ -13,13 +13,30 @@ RuleGate process. These are single runs, so treat differences under about 10 % a
 | `rulegate evaluate` (22 scenarios, 7,401 benign test events) | 15.5 s | 1.6 GB | 1 (benign rate FAIL) |
 | `rulegate compare` baseline vs candidate, full data | 15.1 s | 1.6 GB | 0 |
 | `rulegate datasets prepare` (7 benign archives, 621 MB) | 129 s | 33 MB | 0 |
-| Test suite (`pytest`, 312 tests, without coverage) | about 36 s | | 0 |
-| Mutation check (19 mutants) | about 20 s | | 0 |
+| Test suite (`pytest`, 392 tests in 0.3.1, without coverage) | about 38 s | | 0 |
+| Mutation check (34 mutants in 0.3.1) | about 110 s | | 0 |
 
 Where the time goes: in `evaluate` and `compare`, loading the seven OTRF compound campaigns
 (22,000 to 32,000 in-scope events each, after the Sysmon channel filter) into SQLite dominates;
 rule conversion and queries take milliseconds. `prepare` streams each EVTX file and keeps only
 EID 10 events to LSASS, which is why its memory stays low.
+
+## Event identity (0.3.1)
+
+0.3.1 gives every loaded event a row identity and counts each event once per rule, even when a
+Sigma condition list produces several overlapping queries. Measured on 2026-12-15 on the same
+machine, median of five `run_rule` calls on synthetic EID 10 events (one rule, 10 % matching),
+two repetitions each:
+
+| Events | `run_rule` 0.3.0 | `run_rule` 0.3.1 | Load 0.3.0 | Load 0.3.1 |
+|---:|---:|---:|---:|---:|
+| 1,000 | 7.9 to 8.9 ms | 7.5 ms | 4.2 to 4.7 ms | 4.5 to 4.6 ms |
+| 15,000 | 16.8 to 17.8 ms | 17.1 to 17.4 ms | 60 to 63 ms | 65 to 67 ms |
+| 100,000 | 70 ms | 75 ms | 400 to 413 ms | 445 to 464 ms |
+
+The extra column costs about 10 % when loading and up to about 7 % per rule at 100,000
+events. On the public data, `compare` took 11.9 s with 0.3.0 and 11.3 s with 0.3.1 in one run
+each, which is within noise.
 
 Reproduce with any wall-clock timer, for example on Linux:
 

@@ -1,4 +1,4 @@
-# Known limitations (v0.3)
+# Known limitations (v0.3.1)
 
 - **One behaviour.** Only Sysmon EID 10 accesses to LSASS (T1003.001) are covered by scenarios,
   labels and field validation. Other techniques need their own scenarios and labels.
@@ -22,18 +22,34 @@
 - **Sigma subset.** Rules run through the pySigma SQLite backend. Correlation rules, aggregations
   and backend-specific modifiers are not evaluated. Results describe the rule's logic on Sysmon
   fields, not the behaviour of a given SIEM.
-- **The GitHub workflow has not run on GitHub.** It is written, linted (`actionlint`, `zizmor`)
-  and simulated locally. The composite action uses bash and POSIX paths: it supports Linux and
-  macOS runners, not Windows runners. The project workflow runs the tests on Windows, but only
-  once it runs on GitHub.
-- **Windows.** Tests use portable paths and cover paths with spaces, but in this version the suite
-  has been run on Linux only.
+- **The rule-validation workflow has not run on GitHub.** The project CI (quality, tests on
+  Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13, package, secret scan) ran green
+  on GitHub for commit 36e231b (run 49617535321, 2026-12-15). The composite action and the
+  example pull-request workflow, which gate rule changes, are linted and simulated locally only;
+  no demonstration pull request has been gated on GitHub yet. The composite action uses bash
+  and POSIX paths: it supports Linux and macOS runners, not Windows runners.
+- **A red check does not block a merge by itself.** A failing workflow blocks a merge only if
+  the branch is protected and the check is a required status check. The main branch of this
+  repository is not protected (checked through the GitHub API on 2026-12-15).
+- **Windows.** The test suite runs on Windows Server 2025 in CI. Tests that call Windows
+  PowerShell 5.1 (`lab/`) are skipped on Linux.
 - **Zip archives** are decompressed as a stream without a decompressed-size limit; they are pinned by
   SHA-256 (see THREAT_MODEL.md).
 - **Memory.** Each scenario's events are loaded into an in-memory SQLite table. A `compare` over
   the full public data takes about 15 s and peaks at about 1.6 GB of memory (measured, see
   BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. Very large corpora
   would need on-disk tables or streaming queries.
+- **New rules are judged relative to nothing by default.** With `gate.new_rule: differential`
+  (the default, unchanged from v0.3.0) a rule with no baseline goes through the differential
+  checks against an empty baseline: a new rule that alerts on nothing passes them. Set
+  `gate.new_rule: absolute` to make recall and false-positive bounds gate new rules.
+- **Event identity is per run.** Alerts are de-duplicated by the row number each input event gets
+  when loaded, so overlapping `condition` items count an event once. Two identical events in the
+  input stay two events; de-duplication of repeated records (same host and `EventRecordID`) is
+  a separate step of the benign corpus.
+- **Dev/held-out separation is checked from the manifests.** RuleGate refuses a file (SHA-256),
+  a cluster or a declared benign host found in both parts, but it cannot detect two different
+  files that record the same activity, or a host declared under two names.
 - **`ci` measures each changed rule separately**, loading the data again for each one: about
   15 s per rule on the full public data. A pull request that changes many rules takes
   proportionally longer.

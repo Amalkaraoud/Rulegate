@@ -21,7 +21,21 @@ Sealing rules, checked before ``started`` is written:
 * the rule files must be committed and unchanged in Git (frozen rule, 7.2);
 * a corpus with a final run is spent: no second test run on it;
 * after an aborted or interrupted run, a retry on the same corpus is allowed only
-  with the same rule files and configuration, and records ``retry_of``.
+  with the same rule files, configuration and RuleGate version, and records
+  ``retry_of``; the log must then be tracked in Git with that run's ``started``
+  record committed (see below).
+
+Anchoring. A hash chain detects an edited record but not removed *last*
+records: dropping a ``completed`` record turns a final run into an interrupted
+one, which could then be retried. A file cannot prove its own tail, so the log
+is anchored to Git: when the log is tracked, the version committed at HEAD must
+be a prefix of the file (committed records can never be removed or changed),
+and a retry needs the interrupted ``started`` record to be committed, which
+leaves a visible commit. Commit the log after every run.
+
+Concurrency. A run holds ``<log>.lock`` (created exclusively) from the seal
+check to its last record, so two runs cannot both pass the seal on one corpus.
+A lock left by a killed process is never removed automatically.
 
 The log holds no absolute local path and no event content: rule paths are relative
 to the Git repository, datasets are named by id and SHA-256.
@@ -36,7 +50,8 @@ import json
 import os
 import subprocess
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +59,7 @@ from . import __version__
 from .benign import BenignDataset, Denominator, Validity, load_benign_manifest
 from .datasets import load_manifest, sha256_file
 from .evaluate import evaluate
+from .evaluate import rule_files as evaluate_rule_files
 
 GENESIS = "0" * 64
 FINAL, ABORTED, INTERRUPTED = "final", "aborted (no verdict)", "interrupted (no verdict)"
@@ -107,8 +123,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def rule_files(cfg: dict[str, Any]) -> list[tuple[Path, str]]:
-    files = [(p, "gating") for p in sorted(Path(cfg["rules"]["gating"]).glob("*.yml"))]
-    return files + [(p, "reference") for p in sorted(Path(cfg["rules"]["reference"]).glob("*.yml"))]
+    return evaluate_rule_files(cfg)
 
 
 def rule_provenance(cfg: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
@@ -173,6 +188,57 @@ def _append(log_path: Path, record: dict[str, Any]) -> None:
         os.fsync(fh.fileno())
 
 
+def log_anchor(log_path: str | Path) -> tuple[str, bytes]:
+    """("tracked", committed bytes) when the log is tracked in Git at HEAD, else
+    ("untracked", b"") or ("outside Git", b""). Raises TestRunLogError when the
+    committed version is not a prefix of the file (committed records removed or
+    changed)."""
+    path = Path(log_path).resolve()
+    folder = path.parent
+    while not folder.exists():
+        folder = folder.parent
+    top = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True, encoding="utf-8", check=False)
+    if top.returncode != 0:
+        return "outside Git", b""
+    root = Path(top.stdout.strip()).resolve()
+    rel = path.relative_to(root).as_posix()
+    if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],
+                      capture_output=True, check=False).returncode != 0:
+        return "untracked", b""  # repository without a commit yet
+    listed = subprocess.run(["git", "-C", str(root), "ls-tree", "--name-only", "HEAD", "--", rel],
+                            capture_output=True, text=True, encoding="utf-8", check=False)
+    if listed.returncode == 0 and not listed.stdout.strip():
+        return "untracked", b""
+    shown = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{rel}"], capture_output=True, check=False)
+    if listed.returncode != 0 or shown.returncode != 0:
+        raise TestRunLogError(f"cannot read {path.name} from Git HEAD")
+    current = path.read_bytes() if path.exists() else b""
+    # Git may check the file out with CRLF (core.autocrlf on Windows): compare by lines.
+    if not current.replace(b"\r\n", b"\n").startswith(shown.stdout.replace(b"\r\n", b"\n")):
+        raise TestRunLogError(f"{path.name}: records committed at HEAD were removed or changed; "
+                              "restore the committed log before any new run")
+    return "tracked", shown.stdout
+
+
+@contextmanager
+def run_lock(log_path: Path) -> Iterator[None]:
+    """Exclusive lock beside the log for the whole run (seal check to last record)."""
+    lock = log_path.with_name(log_path.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        raise TestRunError(f"another test run holds {lock.name}; if no run is active (killed process), "
+                           "check the log with `rulegate test-log`, then delete the lock file") from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"pid {os.getpid()} at {_now()}\n")
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def runs(log_path: str | Path) -> list[dict[str, Any]]:
     """One entry per run_id, in start order, with its status."""
     by_id: dict[str, dict[str, Any]] = {}
@@ -211,12 +277,26 @@ def _check_seal(previous: list[dict[str, Any]], start: dict[str, Any]) -> list[s
         if run["status"] == FINAL:
             raise TestRunError(f"test corpus {start['corpus_sha256'][:12]} is spent: run {run['run_id']} "
                                "already gave a final verdict; a new verdict needs a fresh test collection")
-        same = (s["rules"] == start["rules"] and s["config_sha256"] == start["config_sha256"])
+        same = (s["rules"] == start["rules"] and s["config_sha256"] == start["config_sha256"]
+                and s.get("rulegate_version") == start["rulegate_version"])
         if not same:
             raise TestRunError(f"test corpus {start['corpus_sha256'][:12]} was opened by run {run['run_id']} "
-                               f"({run['status']}) with other rules or settings; it is spent")
+                               f"({run['status']}) with other rules, settings or RuleGate version; it is spent")
         retry_of.append(run["run_id"])
     return retry_of
+
+
+def _check_retry_anchored(previous: list[dict[str, Any]], retry_of: list[str], anchor: tuple[str, bytes]) -> None:
+    """A retry needs every retried ``started`` record committed in Git (see Anchoring)."""
+    if not retry_of:
+        return
+    state, committed = anchor
+    started = {(r.get("run_id"), r.get("record")) for r in map(json.loads, committed.splitlines())}
+    for run in previous:
+        if run["run_id"] in retry_of and (state != "tracked" or (run["run_id"], "started") not in started):
+            raise TestRunError(f"run {run['run_id']} has no final record: before a retry, commit the log "
+                               f"with its started record (log is {state}), so a removed final record "
+                               "cannot pass for an interruption")
 
 
 # --- the run ---------------------------------------------------------------------------
@@ -260,31 +340,37 @@ def run_test_evaluation(cfg: dict[str, Any], log_path: str | Path,
                                 key=lambda x: str(x["id"])),
         "config_sha256": config_fingerprint(cfg), "attack_datasets": attack,
     }
-    start["retry_of"] = _check_seal(runs(log_path), start)
-    _append(log_path, start)
+    with run_lock(log_path):
+        anchor = log_anchor(log_path)
+        previous = runs(log_path)
+        retry_of = _check_seal(previous, start)
+        _check_retry_anchored(previous, retry_of, anchor)
+        start["retry_of"] = retry_of
+        start["log_anchor"] = anchor[0]
+        _append(log_path, start)
 
-    try:
-        ev = evaluate_fn(cfg)
-        _, after = rule_provenance(cfg)
-        if after != rules:
-            raise TestRunError("a rule file changed during the test run")
-        if not ev.get("benign", {}).get("present"):
-            raise TestRunError("the evaluation did not measure the benign test corpus")
-    except BaseException as exc:  # includes KeyboardInterrupt: the run must not look final
-        _append(log_path, {"record": "aborted", "run_id": run_id, "at": _now(), "reason": type(exc).__name__})
-        raise
+        try:
+            ev = evaluate_fn(cfg)
+            _, after = rule_provenance(cfg)
+            if after != rules:
+                raise TestRunError("a rule file changed during the test run")
+            if not ev.get("benign", {}).get("present"):
+                raise TestRunError("the evaluation did not measure the benign test corpus")
+        except BaseException as exc:  # includes KeyboardInterrupt: the run must not look final
+            _append(log_path, {"record": "aborted", "run_id": run_id, "at": _now(), "reason": type(exc).__name__})
+            raise
 
-    benign = ev["benign"]
-    completed = {
-        "record": "completed", "run_id": run_id, "at": _now(),
-        "n_eligible": benign["n"], "corpus_valid": benign["valid"],
-        "invalid_reasons": benign["invalid_reasons"], "exclusions": benign["exclusions"],
-        "results": _results(ev), "exit_code": ev["exit_code"],
-    }
-    _append(log_path, completed)
+        benign = ev["benign"]
+        completed = {
+            "record": "completed", "run_id": run_id, "at": _now(),
+            "n_eligible": benign["n"], "corpus_valid": benign["valid"],
+            "invalid_reasons": benign["invalid_reasons"], "exclusions": benign["exclusions"],
+            "results": _results(ev), "exit_code": ev["exit_code"],
+        }
+        _append(log_path, completed)
     ev["test_run"] = {"run_id": run_id, "status": FINAL, "corpus_sha256": start["corpus_sha256"],
                       "config_sha256": start["config_sha256"], "head_commit": head,
-                      "retry_of": start["retry_of"]}
+                      "retry_of": start["retry_of"], "log_anchor": start["log_anchor"]}
     return completed, ev
 
 

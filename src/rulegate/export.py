@@ -15,6 +15,13 @@ Pseudonymisation (protocol 8) replaces user names, domains, host names, user
 profile directories and account SIDs with stable keyed tokens (HMAC-SHA256).
 Well-known system accounts and SIDs are kept, otherwise rule filters such as
 ``SourceUser|contains: 'AUTHORI'`` would stop matching and create false FP.
+
+System domains are recognised by exact name (``_SYSTEM_DOMAINS``), never by a
+substring: a domain such as ``AUTORITECH`` only looks like ``AUTORITE NT``
+and is pseudonymised. A localised system domain missing from the list is
+pseudonymised too (fail-closed: privacy first); rules that filter on it then see
+a token, which can only add alerts, never hide one. ``residual_identifiers``
+checks the output independently of what was learned.
 """
 
 from __future__ import annotations
@@ -131,16 +138,42 @@ def _drain(parser: ET.XMLPullParser[ET.Element]) -> Iterator[dict[str, Any]]:
 
 # --- pseudonymisation ----------------------------------------------------------
 
-# Domains of built-in accounts. "AUTHORI"/"AUTORI" cover localised names of
-# NT AUTHORITY (AUTORITE NT, NT-AUTORITÄT, AUTORIDADE NT, AUTORITÀ NT ...).
-_KEEP_DOMAIN = re.compile(r"AUTHORI|AUTORI|^NT SERVICE$|^BUILTIN$|^Window Manager$|^Font Driver Host$|^IIS APPPOOL$",
-                          re.IGNORECASE)
+# Domains of built-in accounts, by exact (casefolded) name. NT AUTHORITY is
+# localised (fr, de, es, pt, it below); a localisation missing here is pseudonymised.
+_SYSTEM_DOMAINS = frozenset(d.casefold() for d in (
+    "NT AUTHORITY", "AUTORITE NT", "AUTORITÉ NT", "NT-AUTORITÄT", "AUTORIDAD NT", "AUTORIDADE NT",
+    "AUTORITÀ NT", "NT SERVICE", "BUILTIN", "Window Manager", "Font Driver Host"))
+# Domains kept for their meaning whose account names are chosen by people
+# (``IIS APPPOOL\<site>`` names a customer's site): the name is pseudonymised.
+_NAMED_DOMAINS = frozenset({"iis apppool"})
 _KEEP_NAMES = {"system", "local service", "network service", "-", ""}
 _KEEP_PROFILES = {"public", "default", "default user", "all users"}
 _PROFILE = re.compile(r"(?i)(\\Users\\)([^\\\"'|]+)")
-_ACCOUNT_SID = re.compile(r"(?i)\bS-1-5-21(?:-\d+){3,4}\b")  # domain/local accounts only
+# Domain/local accounts (S-1-5-21) and Microsoft Entra ID accounts (S-1-12-1).
+_ACCOUNT_SID = re.compile(r"(?i)\bS-1-(?:5-21|12-1)(?:-\d+){3,4}\b")
+_TOKEN = re.compile(r"(?:host|dom|user|sid)-[0-9a-f]{12}")
+# Substring filters of public rules (SigmaHQ: SourceUser|contains AUTHORI / AUTORI)
+# match these private look-alike domains in raw data but not their tokens.
+_LOOKALIKE = re.compile(r"AUTHORI|AUTORI", re.IGNORECASE)
 ACCOUNT_FIELDS = {"sourceuser", "targetuser", "user", "subjectusername", "targetusername"}
 HOST_FIELDS = {"computer", "hostname", "workstationname"}
+
+
+def _domain_kind(domain: str) -> str:
+    """"system" (kept as is), "named" (domain kept, account name pseudonymised) or "private"."""
+    d = domain.strip().casefold()
+    return "system" if d in _SYSTEM_DOMAINS else "named" if d in _NAMED_DOMAINS else "private"
+
+
+def lookalike_accounts(event: dict[str, Any]) -> int:
+    """Account fields whose private domain contains AUTHORI/AUTORI: substring filters
+    of public rules match them in raw data, not once pseudonymised (more alerts)."""
+    count = 0
+    for key, value in event.items():
+        if key.lower() in ACCOUNT_FIELDS and isinstance(value, str) and "\\" in value:
+            domain = value.split("\\", 1)[0]
+            count += _domain_kind(domain) == "private" and bool(_LOOKALIKE.search(domain))
+    return count
 
 
 def _whole(name: str) -> re.Pattern[str]:
@@ -192,8 +225,10 @@ class Pseudonymizer:
                 self._add("host", value.split(".", 1)[0])
             elif k in ACCOUNT_FIELDS and "\\" in value:
                 domain, name = value.split("\\", 1)
-                if not _KEEP_DOMAIN.search(domain.strip()):
+                kind = _domain_kind(domain)
+                if kind == "private":
                     self._add("dom", domain)
+                if kind != "system":
                     self._add("user", name)
             elif k in ACCOUNT_FIELDS:
                 self._add("user", value)
@@ -208,8 +243,11 @@ class Pseudonymizer:
     def account(self, value: str) -> str:
         if "\\" in value:
             domain, name = value.split("\\", 1)
-            if _KEEP_DOMAIN.search(domain.strip()):
+            kind = _domain_kind(domain)
+            if kind == "system":
                 return value
+            if kind == "named":
+                return f"{domain}\\{self.token('user', name)}"
             return f"{self.token('dom', domain)}\\{self.token('user', name)}"
         return value if value.strip().lower() in _KEEP_NAMES else self.token("user", value)
 
@@ -253,6 +291,41 @@ class Pseudonymizer:
         return sum(1 for name in self.private_names() if _whole(name).search(line))
 
 
+def residual_identifiers(event: dict[str, Any]) -> list[str]:
+    """Fields of a pseudonymised event that still hold an identifier, by shape.
+
+    Independent of what was learned: host fields must be tokens, account fields a
+    kept system account or tokens, and no account SID or user profile directory
+    may remain anywhere. Returns field names only (never the values, which may be
+    private), one per finding.
+    """
+    found = []
+    for key, value in event.items():
+        if not isinstance(value, str) or not value:
+            continue
+        k = key.lower()
+        if k in HOST_FIELDS and not _TOKEN.fullmatch(value):
+            found.append(f"{key}: host name")
+        elif k in ACCOUNT_FIELDS and not _kept_or_token_account(value):
+            found.append(f"{key}: account")
+        if _ACCOUNT_SID.search(value):
+            found.append(f"{key}: account SID")
+        if any(m.group(2).lower() not in _KEEP_PROFILES and not _TOKEN.fullmatch(m.group(2))
+               for m in _PROFILE.finditer(value)):
+            found.append(f"{key}: profile directory")
+    return found
+
+
+def _kept_or_token_account(value: str) -> bool:
+    if "\\" not in value:
+        return value.strip().lower() in _KEEP_NAMES or bool(_TOKEN.fullmatch(value))
+    domain, name = value.split("\\", 1)
+    kind = _domain_kind(domain)
+    if kind == "system":
+        return True
+    return bool(_TOKEN.fullmatch(name)) and (kind == "named" or bool(_TOKEN.fullmatch(domain)))
+
+
 # --- export ----------------------------------------------------------------------
 
 _BOMS = ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
@@ -282,6 +355,7 @@ class ExportResult:
     first: dt.datetime | None      # earliest and latest event time (UtcTime, else TimeCreated)
     last: dt.datetime | None
     key_id: str | None             # None when not pseudonymised
+    lookalike_accounts: int = 0    # accounts pseudonymised although their domain contains AUTHORI/AUTORI
 
 
 def _output_path(src: Path, out: Path, pseudonymizer: Pseudonymizer | None, hosts: set[str]) -> Path:
@@ -325,7 +399,7 @@ def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseud
         raise ExportError("the output would replace the input XML")
 
     tmp = out.with_suffix(out.suffix + ".part")
-    count = 0
+    count = lookalikes = 0
     written: Counter[str] = Counter()
     first = last = None
     try:
@@ -335,18 +409,28 @@ def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseud
                 if when is not None:
                     first = when if first is None else min(first, when)
                     last = when if last is None else max(last, when)
-                event = pseudonymizer.event(original) if pseudonymizer is not None else original
+                event = original
+                if pseudonymizer is not None:
+                    lookalikes += lookalike_accounts(original)
+                    event = pseudonymizer.event(original)
                 if event.get("Computer"):
                     written[event["Computer"]] += 1
                 fh.write(json.dumps(event, ensure_ascii=False) + "\n")
                 count += 1
         if pseudonymizer is not None:
+            leaked, residual = 0, Counter[str]()
             with tmp.open(encoding="utf-8") as fh:
-                # json.dumps doubles backslashes; check the decoded values, not the raw line.
-                leaked = sum(pseudonymizer.leaks(" ".join(str(v) for v in json.loads(line).values()))
-                             for line in fh)
+                for line in fh:
+                    # json.dumps doubles backslashes; check the decoded values, not the raw line.
+                    decoded = json.loads(line)
+                    leaked += pseudonymizer.leaks(" ".join(str(v) for v in decoded.values()))
+                    residual.update(residual_identifiers(decoded))
             if leaked:
                 raise ExportError(f"pseudonymised output still contains {leaked} private identifier(s); "
+                                  "nothing was written")
+            if residual:
+                found = ", ".join(f"{what} ({n})" for what, n in sorted(residual.items()))
+                raise ExportError(f"pseudonymised output still contains identifiers by shape: {found}; "
                                   "nothing was written")
         digest = sha256_file(tmp)
         tmp.replace(out)
@@ -354,4 +438,4 @@ def export(input_path: str | Path, output_path: str | Path, pseudonymizer: Pseud
         if tmp.exists():
             tmp.unlink()
     return ExportResult(out, count, digest, dict(written), first, last,
-                        pseudonymizer.key_id() if pseudonymizer is not None else None)
+                        pseudonymizer.key_id() if pseudonymizer is not None else None, lookalikes)

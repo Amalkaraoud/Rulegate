@@ -33,7 +33,7 @@ import yaml
 from .benign import build_corpus, load_benign_manifest, lower_keys
 from .datasets import cached_path, iter_events
 from .engine import convert_rule, load_events, run_rule
-from .evaluate import attack_scenarios
+from .evaluate import attack_scenarios, rule_files
 from .metrics import recall, score_scenario
 from .report import _row
 from .safeio import load_yaml_file
@@ -44,8 +44,7 @@ _NEVER = {"RuleGateAblationNever": "rulegate-ablation-never-matches"}
 
 
 def _rule_files(cfg: dict[str, Any]) -> list[tuple[Path, str]]:
-    files = [(p, "gating") for p in sorted(Path(cfg["rules"]["gating"]).glob("*.yml"))]
-    return files + [(p, "reference") for p in sorted(Path(cfg["rules"]["reference"]).glob("*.yml"))]
+    return rule_files(cfg)
 
 
 def _is_filter(name: str) -> bool:

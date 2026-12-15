@@ -16,6 +16,11 @@ Design choices, each guarding against a silent measurement error:
 * The Sysmon pipeline only adds an EventID condition; RuleGate also requires
   ``Channel = Microsoft-Windows-Sysmon/Operational`` so that an EventID 10 from
   another channel never matches.
+* Every loaded event gets a hidden integer identity (``EVENT_KEY``, its position in
+  the input). A rule may convert to several queries (a Sigma ``condition`` list gives
+  one query per item) whose results overlap; ``run_rule`` returns each event once,
+  by that identity. Two distinct events with identical fields keep distinct
+  identities, so a duplicate record in the data is never merged by accident.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ TABLE = "logs"  # the sqlite backend's default table name
 SYSMON_CHANNEL = "Microsoft-Windows-Sysmon/Operational"
 _NO_SUCH_COLUMN = re.compile(r"no such column: (?:[\w\"]+\.)?\"?([^\"\s]+)\"?")
 _MAX_MISSING_COLUMNS = 64
+EVENT_KEY = "_rulegate_event"  # hidden per-event identity column (position in the loaded input)
 
 
 def quote_ident(name: str) -> str:
@@ -78,6 +84,8 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
     for event in events:
         row: dict[str, Any] = {}
         for key, raw in event.items():
+            if key.lower() == EVENT_KEY:
+                raise ValueError(f"event field {key!r} is reserved by RuleGate for the event identity")
             name = canonical.setdefault(key.lower(), key)
             value = _normalise(raw)
             # Merge case-only duplicates: keep the first non-null value.
@@ -85,22 +93,24 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
                 row[name] = value
         rows.append(row)
 
-    columns = list(canonical.values())
+    for index, row in enumerate(rows):
+        row[EVENT_KEY] = index
+    columns = [*canonical.values(), EVENT_KEY]
     integer_cols = {
         col for col in columns
         if any(r.get(col) is not None for r in rows)
         and all(r.get(col) is None or _is_int(r[col]) for r in rows)
-    }
+    } | {EVENT_KEY}
 
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     col_defs = [
         f"{quote_ident(c)} INTEGER" if c in integer_cols else f"{quote_ident(c)} TEXT COLLATE NOCASE"
         for c in columns
-    ] or ['"_empty" TEXT']
+    ]
     conn.execute(f"CREATE TABLE {TABLE} ({', '.join(col_defs)})")
 
-    if columns:
+    if rows:
         placeholders = ", ".join("?" for _ in columns)
         insert = f"INSERT INTO {TABLE} ({', '.join(map(quote_ident, columns))}) VALUES ({placeholders})"  # noqa: S608 # identifiers quoted, values bound
 
@@ -193,8 +203,19 @@ def run_query(conn: sqlite3.Connection, query: str) -> list[dict[str, Any]]:
 
 
 def run_rule(conn: sqlite3.Connection, rule: str | Path, queries: list[str] | None = None) -> list[dict[str, Any]]:
-    """Return the events (as dicts) on which the rule alerts."""
+    """Return the events (as dicts) on which the rule alerts, each event once.
+
+    The union of the rule's queries is taken by event identity (``EVENT_KEY``), in the
+    order events are first returned; an event matched by two queries counts once.
+    """
     results: list[dict[str, Any]] = []
+    seen: set[int] = set()
     for query in queries if queries is not None else convert_rule(rule):
-        results.extend(run_query(conn, query))
+        for row in run_query(conn, query):
+            key = row.get(EVENT_KEY)
+            if not isinstance(key, int):  # a query that does not return whole rows cannot be counted
+                raise RuntimeError(f"query result has no {EVENT_KEY} identity column: {query[:120]}")
+            if key not in seen:
+                seen.add(key)
+                results.append(row)
     return results

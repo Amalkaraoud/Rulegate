@@ -2,6 +2,72 @@
 
 All notable changes are listed here. Dates are in UTC.
 
+## 0.3.1 (unreleased, prepared 2026-12-15)
+
+Reliability patch. Each defect below was reproduced on 0.3.0 before being fixed, and has
+regression tests and a targeted mutant in `tools/mutation_check.py`.
+
+### Fixed
+
+- **An invalid baseline could give PASS.** `compare` with an invalid baseline (for example a
+  misspelt field) and a candidate that alerts on nothing returned PASS, exit 0, in every report
+  format; with an alerting candidate it returned INCONCLUSIVE. An invalid baseline is now
+  ERROR, exit 2, with a `baseline_validity` check located at the baseline in SARIF. The JSON
+  report records `baseline_status` (`valid`, `absent`, `invalid`).
+- **A Git read error was taken for a new rule.** Any `git show` failure (unreadable object,
+  directory at the path) made the baseline "absent". Only a path missing from the revision is
+  a new rule now; every other Git failure is ERROR.
+- **Overlapping `condition` items counted an event several times.** A Sigma rule whose
+  `condition` is a list runs one query per item; an event matched by two items was counted
+  twice in recall, benign alerts, FP rates and bounds (for example benign alerts 6 → 12, FP
+  82.4 → 164.8 per 10k), and identical duplicate events were merged in the differential sets.
+  Every input event now gets an identity when loaded and results are de-duplicated on it. No
+  rule shipped in this repository uses a `condition` list, so published results do not change.
+- **Pseudonymisation kept look-alike domains in clear.** System domains were matched by
+  substring, so `AUTORITECH\Alice` or `MYAUTHORITYCORP\bob` (fictitious) stayed in clear, in
+  account fields and in command lines, and the leak check did not see them. System domains are
+  now matched by exact name; `IIS APPPOOL` pool names and Entra ID SIDs (`S-1-12-1-...`) are
+  pseudonymised; an independent check by shape refuses an output that still holds a host name,
+  an account, an account SID or a profile folder; `export` warns when pseudonymisation changes
+  what the SigmaHQ `AUTHORI`/`AUTORI` filter sees.
+- **A removed final record allowed a second final verdict.** Dropping the last (`completed`)
+  record of the test-run log kept the hash chain valid, so the run read as interrupted and the
+  spent corpus could be judged again. A retry now needs the interrupted run committed in Git,
+  the same RuleGate version, and a tracked log must extend its committed version.
+- **Two concurrent test runs could both give a final verdict** on one corpus. A run now holds
+  an exclusive `<log>.lock`.
+- **Dev/held-out leakage was not checked.** A file (SHA-256) or cluster in both attack splits,
+  or a file or declared host in both benign parts, is now refused.
+- **`evaluate`, `test-run` and `ablate` ignored `.yaml` rule files** that the gate read.
+- **A gated rule could leave the pull-request gate without a FAIL.** `ci` listed changes only
+  inside the gated folder and kept only `.yml`/`.yaml` names, so renaming `x.yml` to
+  `x.yml.disabled` gated nothing (exit 0). Moves and renames are now read over the whole
+  repository: a gated rule moved out or renamed to a non-rule name counts as deleted (FAIL),
+  and a rule moved into the folder is compared with its old version.
+- **Deleted rules left no report.** `ci` now writes `ci-summary.md` and `ci-summary.json`
+  (every changed rule, deletions included) and adds the table to the GitHub job summary.
+  The summary gives the gate's own verdict and names the INCONCLUSIVE policy: a verdict is
+  never read back from an exit code, so INCONCLUSIVE stays INCONCLUSIVE under `warn` (exit 0)
+  and `fail` (exit 1) instead of showing as PASS or FAIL.
+- **A misspelt configuration key was ignored silently** (for example `benign.public_manifest`,
+  which measured no false positive). Unknown keys are now an error, exit 2.
+
+### Added
+
+- `gate.new_rule: differential|absolute`: the policy for rules without baseline, documented.
+  The default, `differential`, keeps the 0.3.0 behaviour.
+- `test-log` shows whether the log is tracked in Git; `test-run` reminds to commit it.
+
+### Changed
+
+- README: CI badge, the software-quality CI and the rule-validation CI are described
+  separately, and the claim that the workflow never ran on GitHub is replaced by the verified
+  run. LIMITATIONS, CLI, METHODOLOGY and BENIGN_PROTOCOL updated.
+- The test factory for lab corpora declares one host per split (the protocol splits by host).
+- The event identity column makes loading about 10 % slower and a rule query up to about 7 %
+  slower at 100,000 events (docs/BENCHMARKS.md); `compare` on the public data is unchanged
+  within noise.
+
 ## 0.3.0 (unreleased, prepared 2026-12-15)
 
 Follow-up of the technical audit of commit 543afb4 (see docs/AUDIT_FOLLOWUP.md).

@@ -115,6 +115,31 @@ def test_read_rule_at_ref(tmp_path):
         read_rule_at_ref("HEAD", tmp_path / "x.yml", tmp_path)
 
 
+def test_read_rule_at_ref_never_reads_a_git_error_as_a_new_rule(tmp_path):
+    """v0.3.0 returned None (= new rule, no baseline) whenever `git show` failed, so an unreadable
+    baseline let a silent candidate PASS. Only a path absent from the revision means "new rule"."""
+    repo = tmp_path / "repo"
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    rule = repo / "rules" / "r.yml"
+    rule.parent.mkdir()
+    rule.write_text("title: v1\n", encoding="utf-8")
+    (repo / "rules" / "folder.yml").mkdir()
+    (repo / "rules" / "folder.yml" / "inner.yml").write_text("title: inner\n", encoding="utf-8")
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "v1"], check=True)
+    with pytest.raises(GateError, match="not a single file"):
+        read_rule_at_ref("HEAD", repo / "rules" / "folder.yml", repo)
+    blob = subprocess.run([*git, "rev-parse", "HEAD:rules/r.yml"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    obj = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    obj.chmod(0o644)  # Git writes objects read-only; Windows refuses to delete those
+    obj.unlink()  # unreadable object, as in a broken clone
+    with pytest.raises(GateError, match="cannot read"):
+        read_rule_at_ref("HEAD", rule, repo)
+
+
 # --- checks -----------------------------------------------------------------------------
 
 def _loaded(ident, split="heldout", cluster=None, source_type="public_attack"):
@@ -216,15 +241,69 @@ def test_compare_cases_on_synthetic_data(demo_cfg):
     assert typo["verdict"] == "ERROR" and typo["context_checks"] == []
 
 
-def test_compare_new_rule_and_invalid_baseline(demo_cfg):
+SILENT = """title: Demo silent rule
+logsource: {category: process_access, product: windows}
+detection:
+    selection:
+        TargetImage|endswith: '\\lsass.exe'
+        GrantedAccess: '0xdeadbeef'
+    condition: selection
+level: high
+"""
+
+
+def _versions(out):
+    """The three kinds of rule version a comparison can meet, as label -> (source, text)."""
+    return {
+        "alerting": ("rules/baseline.yml", read_rule_file(out / "rules" / "baseline.yml")),
+        "silent": ("rules/silent.yml", SILENT),
+        "invalid": ("rules/field-name-typo.yml", read_rule_file(out / "rules" / "field-name-typo.yml")),
+        "absent": ("rules/x.yml", None),
+    }
+
+
+# (baseline, candidate, gate.new_rule) -> (verdict, exit code). v0.3.0 returned PASS for an invalid
+# baseline with a silent candidate (the invalid version was read as "alerts on nothing").
+COMPARE_MATRIX = [
+    ("alerting", "alerting", "differential", "PASS", 0),
+    ("alerting", "silent", "differential", "FAIL", 1),       # every detection is lost
+    ("alerting", "invalid", "differential", "ERROR", 2),
+    ("invalid", "silent", "differential", "ERROR", 2),       # the v0.3.0 false PASS
+    ("invalid", "alerting", "differential", "ERROR", 2),     # v0.3.0: INCONCLUSIVE
+    ("invalid", "invalid", "differential", "ERROR", 2),
+    ("invalid", "silent", "absolute", "ERROR", 2),
+    ("absent", "silent", "differential", "PASS", 0),         # documented policy: nothing regressed
+    ("absent", "alerting", "differential", "INCONCLUSIVE", 3),  # every benign alert is new
+    ("absent", "invalid", "differential", "ERROR", 2),
+    ("absent", "silent", "absolute", "ERROR", 2),            # synthetic data: recall cannot be measured
+    ("absent", "alerting", "absolute", "ERROR", 2),
+]
+
+
+@pytest.mark.parametrize(("base", "cand", "policy", "verdict", "code"), COMPARE_MATRIX)
+def test_compare_baseline_status_matrix(demo_cfg, base, cand, policy, verdict, code):
     cfg, out = demo_cfg
-    cand = version(out, "baseline")
-    new = compare_rules(cfg, load_rule_version("baseline", "rules/x.yml", None), cand)
-    assert "new rule" in new["notes"][0]
-    assert checks_by_name(new)["regression"]["new"]  # everything detected is new
-    bad = compare_rules(cfg, version(out, "field-name-typo"), cand)
-    # Against an invalid baseline every alert is new: the gate cannot accept silently.
-    assert "baseline version is invalid" in bad["notes"][0] and bad["verdict"] == "INCONCLUSIVE"
+    kinds = _versions(out)
+    baseline = load_rule_version("baseline", *kinds[base])
+    candidate = load_rule_version("candidate", *kinds[cand])
+    r = compare_rules({**cfg, "gate": {"new_rule": policy}}, baseline, candidate)
+    assert (r["verdict"], r["exit_code"]) == (verdict, code)
+    assert r["baseline_status"] == {"alerting": "valid", "silent": "valid"}.get(base, base)
+    names = [c["check"] for c in r["checks"]]
+    if base == "invalid":
+        assert "baseline_validity" in names and "regression" not in names
+        check = checks_by_name(r)["baseline_validity"]
+        assert check["verdict"] == "ERROR" and check["source"] == kinds["invalid"][0]
+    if base == "absent" and policy == "absolute" and cand != "invalid":
+        assert {"must_not_alert", "recall", "false_positive_rate"} <= set(names) and r["context_checks"] == []
+    if base == "absent":
+        assert "new rule" in " ".join(r["notes"]) or cand == "invalid"
+
+
+def test_new_rule_policy_is_validated():
+    with pytest.raises(GateError, match="new_rule"):
+        gate_settings({"gate": {"new_rule": "lenient"}})
+    assert gate_settings({})["new_rule"] == "differential"
 
 
 def test_compare_without_benign_corpus(demo_cfg):
@@ -393,3 +472,34 @@ def test_trivial_rule_fails(tmp_path):
     assert c["recall"]["detected"] == 6
     assert c["must_not_alert"]["verdict"] == "FAIL" and c["must_not_alert"]["count"] > 0
     assert r["verdict"] == "FAIL"
+
+
+def test_duplicated_condition_changes_no_measurement_and_no_verdict(demo_cfg):
+    """v0.3.0 doubled every count of a rule whose condition list repeats an item (benign alerts
+    6 -> 12, FP rate per 10k 82.4 -> 164.8 on the demo data). The engine now counts events."""
+    cfg, out = demo_cfg
+    base_text = read_rule_file(out / "rules" / "baseline.yml")
+    dup_text = base_text.replace("    condition: selection", "    condition:\n        - selection\n        - selection")
+    assert dup_text != base_text
+    base = load_rule_version("baseline", "rules/baseline.yml", base_text)
+    dup = load_rule_version("candidate", "rules/dup.yml", dup_text)
+    assert len(dup.queries) == 2 and len(base.queries) == 1
+    same = compare_rules(cfg, base, base)
+    doubled = compare_rules(cfg, base, dup)
+    assert doubled["verdict"] == same["verdict"] == "PASS"
+    assert doubled["measurements"]["candidate"] == same["measurements"]["candidate"]
+    strip = ("source",)
+    assert [{k: v for k, v in c.items() if k not in strip} for c in doubled["context_checks"]] == \
+           [{k: v for k, v in c.items() if k not in strip} for c in same["context_checks"]]
+    fp = {c["check"]: c for c in doubled["context_checks"]}["false_positive_rate"]
+    assert fp["alerts"] == 6
+    ev = evaluate_rules(cfg, [out / "rules" / "baseline.yml"])
+    ev_rule = ev["rules"][0]
+    tmp = out / "rules" / "dup-tmp.yml"
+    tmp.write_text(dup_text, encoding="utf-8")
+    try:
+        ev_dup = evaluate_rules(cfg, [tmp])["rules"][0]
+    finally:
+        tmp.unlink()
+    assert ev_dup["measurements"] == ev_rule["measurements"]
+    assert [c["verdict"] for c in ev_dup["checks"]] == [c["verdict"] for c in ev_rule["checks"]]

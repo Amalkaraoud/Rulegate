@@ -148,3 +148,65 @@ def test_failing_gating_rule_exits_1_and_reference_never_blocks(tmp_path):
     # benign corpus is configured: INCONCLUSIVE (exit 3), never a PASS.
     ev = evaluate(_config_at_root(tmp_path, ROOT / "rules" / "rulegate", ROOT / "rules" / "sigmahq"))
     assert ev["exit_code"] == 3
+
+
+# Pitfall 7: a rule that converts to several overlapping queries --------------------------
+# A Sigma `condition` list yields one SQL query per item. v0.3.0 concatenated their results,
+# so an event matched by two items counted twice in every metric built on run_rule.
+
+def _multi(conditions: str) -> str:
+    return ("title: multi-condition rule\n"
+            "logsource:\n  category: process_access\n  product: windows\n"
+            "detection:\n"
+            "  lsass:\n    TargetImage|endswith: '\\lsass.exe'\n"
+            "  full:\n    GrantedAccess: '0x1fffff'\n"
+            "  condition:\n" + conditions)
+
+
+def _event(i, access="0x1fffff", source="C:\\Tools\\x.exe"):
+    return {"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "EventRecordID": i,
+            "Computer": "WS01", "SourceImage": source, "TargetImage": "C:\\Windows\\System32\\lsass.exe",
+            "GrantedAccess": access}
+
+
+def test_identical_condition_items_count_each_event_once():
+    events = [_event(1), _event(2, "0x1010"), _event(3, "0x1410")]
+    conn, _ = load_events(events)
+    once = run_rule(conn, "r", convert_rule(_multi("    - lsass\n")))
+    queries = convert_rule(_multi("    - lsass\n    - lsass\n"))
+    assert len(queries) == 2  # the backend really produces two queries
+    twice = run_rule(conn, "r", queries)
+    assert len(once) == len(twice) == 3
+    assert [r["EventRecordID"] for r in twice] == [1, 2, 3]
+
+
+def test_partially_overlapping_condition_items_give_the_union():
+    events = [_event(1), _event(2, "0x1010"), _event(3)]
+    conn, _ = load_events(events)
+    alerts = run_rule(conn, "r", convert_rule(_multi("    - lsass and full\n    - lsass\n")))
+    assert sorted(r["EventRecordID"] for r in alerts) == [1, 2, 3]  # v0.3.0: 5 rows (1 and 3 twice)
+
+
+def test_distinct_events_with_identical_fields_are_not_merged():
+    """Two records identical field for field (no EventRecordID) are two observations."""
+    twin = {k: v for k, v in _event(0).items() if k != "EventRecordID"}
+    conn, n = load_events([dict(twin), dict(twin)])
+    assert n == 2
+    assert len(run_rule(conn, "r", convert_rule(_multi("    - lsass\n    - lsass and full\n")))) == 2
+
+
+def test_event_identity_field_is_reserved():
+    from rulegate.engine import EVENT_KEY
+    with pytest.raises(ValueError, match="reserved"):
+        load_events([{**_event(1), EVENT_KEY.upper(): 3}])
+
+
+def test_rows_without_identity_are_refused():
+    conn, _ = load_events([_event(1)])
+    with pytest.raises(RuntimeError, match="identity"):
+        run_rule(conn, "r", ["SELECT SourceImage FROM logs"])
+
+
+def test_empty_input_still_runs_queries():
+    conn, n = load_events([])
+    assert n == 0 and run_rule(conn, "r", convert_rule(_multi("    - lsass\n"))) == []

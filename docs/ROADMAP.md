@@ -5,7 +5,7 @@ promised; each item has a test that would show it is done.
 
 | # | Item | Why | Done when |
 |---|---|---|---|
-| 1 | Run the CI workflow and the example on GitHub | Only local validation exists | Green run on the three Python versions and both OSes, and a demonstration PR whose regression run is red |
+| 1 | Run the example rule-validation workflow on GitHub | The project CI is green on GitHub (run 49617535321) but the rule gate has only run locally | A demonstration PR whose regression run is red and blocked by a required status check |
 | 2 | A validated benign corpus collected under BENIGN_PROTOCOL.md (lab VMs, never a personal machine) | The only route to a false-positive PASS | A corpus of at least 3 hosts and 15,000 eligible events with positive controls passes `lab-check` |
 | 3 | More independent held-out clusters | 9 clusters cap the recall lower bound at 0.717 even with every one detected | A fresh held-out set from other labs, unused for tuning, pinned by SHA-256 |
 | 4 | On-disk SQLite or streaming queries | A full compare peaks at 1.6 GB | Same results with peak memory under 500 MB |

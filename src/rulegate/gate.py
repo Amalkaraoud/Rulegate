@@ -35,14 +35,15 @@ from . import __version__
 from .benign import Denominator, event_time, lower_keys
 from .corpora import (
     BenignCorpus,
+    check_benign_splits,
     host_key,
     load_jsonl_corpus,
     load_public_corpus,
     load_public_manifest,
     short_host,
 )
-from .datasets import DatasetError, Scenario, cached_path, iter_events, load_manifest
-from .engine import SYSMON_CHANNEL, load_events, make_backend, run_rule
+from .datasets import DatasetError, Scenario, cached_path, check_scenario_splits, iter_events, load_manifest
+from .engine import EVENT_KEY, SYSMON_CHANNEL, load_events, make_backend, run_rule
 from .evtxio import ReadReport
 from .fields import FieldReport, check_rule_fields
 from .metrics import concentration, matches
@@ -60,7 +61,14 @@ DEFAULTS: dict[str, Any] = {
     "regression": {"max_lost": 0},
     "fp": {"budget_per_10k": 2.0, "min_hosts": 3, "max_host_share": 0.5, "group_window_s": 60,
            "max_new_alerts": 0},
+    # A rule with no baseline version (added in the change under review). "differential":
+    # compare against an empty baseline (v0.3.0 behaviour: a new rule that alerts on nothing
+    # passes). "absolute": the candidate's absolute checks (background alerts, recall, benign
+    # false-positive rate) gate the change, because a comparison with nothing carries no evidence.
+    "new_rule": "differential",
 }
+
+NEW_RULE_POLICIES = ("differential", "absolute")
 
 
 class GateError(Exception):
@@ -92,6 +100,8 @@ def gate_settings(cfg: dict[str, Any]) -> dict[str, Any]:
             out[key] = value
     if out["inconclusive_policy"] not in POLICIES:
         raise GateError(f"gate.inconclusive_policy must be one of {', '.join(POLICIES)}")
+    if out["new_rule"] not in NEW_RULE_POLICIES:
+        raise GateError(f"gate.new_rule must be one of {', '.join(NEW_RULE_POLICIES)}")
     if out["recall"]["unit"] not in ("cluster", "scenario"):
         raise GateError("gate.recall.unit must be cluster or scenario")
     if out["recall"]["split"] not in ("heldout", "dev"):
@@ -134,9 +144,17 @@ class RuleVersion:
     def usable(self) -> bool:
         return not self.error and not self.absent
 
+    @property
+    def status(self) -> str:
+        """``absent`` (no such file in this version), ``invalid`` (present but unusable) or ``valid``."""
+        if self.absent:
+            return "absent"
+        return "invalid" if self.error else "valid"
+
     def describe(self) -> dict[str, Any]:
         return {"label": self.label, "source": self.source, "sha256": self.sha256, "title": self.title,
                 "id": self.rule_id, "level": self.level, "tags": self.tags, "absent": self.absent,
+                "status": self.status,
                 "error": self.error, "fields": self.fields.as_dict() if self.fields else None,
                 "queries": self.queries}
 
@@ -179,7 +197,13 @@ def read_rule_file(path: str | Path) -> str | None:
 
 
 def read_rule_at_ref(ref: str, path: str | Path, repo: str | Path = ".") -> str | None:
-    """Rule text at a Git revision, or None if the file does not exist there."""
+    """Rule text at a Git revision, or None if the file does not exist there.
+
+    Only a path that Git reports as absent from the revision's tree returns None (a new
+    rule). Every other failure (unknown revision, unreadable object, corrupt or partial
+    clone, a directory at that path) raises ``GateError``: an error must never be read
+    as "no baseline", because a comparison with nothing can PASS.
+    """
     if not ref or ref.startswith("-"):  # never let a revision be read as a git option
         raise GateError(f"invalid Git revision {ref!r}")
     repo_path = Path(repo)
@@ -195,10 +219,22 @@ def read_rule_at_ref(ref: str, path: str | Path, repo: str | Path = ".") -> str 
                            capture_output=True, text=True, encoding="utf-8", check=False)
     if check.returncode != 0:
         raise GateError(f"unknown Git revision {ref!r}")
-    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"],
+    listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", f"{ref}^{{commit}}", "--", rel],
+                            capture_output=True, text=True, encoding="utf-8", check=False)
+    if listed.returncode != 0:
+        raise GateError(f"git ls-tree failed for {ref}:{rel}: {listed.stderr.strip() or listed.returncode}")
+    entries = [e for e in listed.stdout.split("\0") if e]
+    if not entries:
+        return None  # the only case that means "no baseline": Git lists no such path
+    meta, _, listed_path = entries[0].partition("\t")
+    parts = meta.split()
+    if len(entries) != 1 or listed_path != rel or len(parts) != 3 or parts[1] != "blob":
+        raise GateError(f"{ref}:{rel} is not a single file in that revision")
+    shown = subprocess.run(["git", "-C", str(root), "cat-file", "blob", parts[2]],
                            capture_output=True, check=False)
     if shown.returncode != 0:
-        return None
+        raise GateError(f"cannot read {ref}:{rel} from Git: "
+                        f"{shown.stderr.decode('utf-8', 'replace').strip() or shown.returncode}")
     if len(shown.stdout) > MAX_YAML_BYTES:
         raise GateError(f"{ref}:{rel}: {len(shown.stdout)} bytes exceeds the {MAX_YAML_BYTES}-byte limit")
     return decode_utf8(shown.stdout, source=f"{ref}:{rel}")
@@ -243,7 +279,9 @@ def load_scenarios(scenarios: list[Scenario], cache_dir: str | Path, event_ids: 
 
 
 def _row_key(row: dict[str, Any]) -> str:
-    return json.dumps(row, sort_keys=True, default=str)
+    """Identity of an alerted event within one loaded input (baseline and candidate run on the
+    same connection). v0.3.0 used the row's JSON, which merged distinct events with equal fields."""
+    return str(row[EVENT_KEY])
 
 
 def _classify_alert(alert: dict[str, Any], s: Scenario) -> str:
@@ -389,6 +427,7 @@ def fp_check(alerts: int, per_host_alerts: dict[str, int], corpus: BenignCorpus,
 def load_benign_corpora(cfg: dict[str, Any], split: str = "test") -> list[BenignCorpus]:
     """Public corpora listed under ``benign.public_manifests`` and the lab corpus, if any."""
     benign_cfg = cfg.get("benign") or {}
+    check_benign_splits(cfg)
     denom = Denominator.from_config(cfg)
     cache = benign_cfg.get("public_cache_dir") or str(Path(cfg.get("cache_dir", "data/cache")) / "public")
     corpora = [load_public_corpus(load_public_manifest(m), cache, denom, split)
@@ -542,6 +581,13 @@ def validity_check(version: RuleVersion) -> dict[str, Any]:
     return {"check": "validity", "verdict": Verdict.PASS.value, "reasons": notes}
 
 
+def baseline_check(version: RuleVersion) -> dict[str, Any]:
+    """Gating check of the baseline version: present but unusable is an ERROR."""
+    return {"check": "baseline_validity", "verdict": Verdict.ERROR.value, "source": version.source,
+            "reasons": [(f"baseline {version.source} is invalid: {version.error}; fix or replace the reference "
+                         "version, a comparison with an invalid reference cannot support any verdict")]}
+
+
 # --- orchestration ----------------------------------------------------------------------
 
 def all_scenarios(cfg: dict[str, Any]) -> list[Scenario]:
@@ -550,6 +596,7 @@ def all_scenarios(cfg: dict[str, Any]) -> list[Scenario]:
     dup = [i for i, c in ids.items() if c > 1]
     if dup:
         raise DatasetError("scenario id(s) used in more than one manifest: " + ", ".join(sorted(dup)))
+    check_scenario_splits(scenarios)
     return scenarios
 
 
@@ -690,7 +737,7 @@ def _decide(checks: list[dict[str, Any]], gating: set[str], policy: str) -> tupl
 
 
 ABSOLUTE_GATING = {"validity", "must_not_alert", "recall", "false_positive_rate"}
-COMPARE_GATING = {"validity", "regression", "must_not_alert_regression", "fp_increase"}
+COMPARE_GATING = {"validity", "baseline_validity", "regression", "must_not_alert_regression", "fp_increase"}
 
 
 def _tuning(settings: dict[str, Any], dev_only: bool) -> dict[str, Any]:
@@ -746,11 +793,22 @@ def compare_rules(cfg: dict[str, Any], baseline: RuleVersion, candidate: RuleVer
     by_id = {ls.scenario.id: ls for ls in inputs.scenarios}
     checks = [validity_check(candidate)]
     notes = []
-    if baseline.absent:
-        notes.append("new rule: no baseline version, the regression checks compare against nothing")
-    elif baseline.error:
-        notes.append(f"baseline version is invalid ({baseline.error}); regression measured against no alert")
-    if candidate.usable:
+    gating = set(COMPARE_GATING)
+    context = absolute_checks(candidate, mc, inputs, settings)[1:] if candidate.usable else []
+    if baseline.status == "invalid":
+        # Fail closed: an invalid reference is not "a rule that alerts on nothing".
+        checks.append(baseline_check(baseline))
+        notes.append("the baseline version exists but is invalid: no comparison was made")
+    elif baseline.status == "absent" and settings["new_rule"] == "absolute":
+        notes.append("new rule (gate.new_rule: absolute): no baseline version, so the candidate's absolute "
+                     "checks gate the change")
+        checks += context
+        context = []
+        gating |= ABSOLUTE_GATING
+    elif candidate.usable:
+        if baseline.status == "absent":
+            notes.append("new rule (gate.new_rule: differential): no baseline version, the regression checks "
+                         "compare against an empty baseline; a new rule that alerts on nothing passes them")
         base_rows = mb["scenarios"] if baseline.usable else [
             {"id": r["id"], "detected": False, "_violations": []} for r in mc["scenarios"]]
         checks.append(regression_check(base_rows, mc["scenarios"], by_id, settings))
@@ -763,12 +821,12 @@ def compare_rules(cfg: dict[str, Any], baseline: RuleVersion, candidate: RuleVer
         if not inputs.corpora:
             checks.append({"check": "fp_increase", "verdict": Verdict.INCONCLUSIVE.value,
                            "reasons": ["no benign corpus configured: new false positives cannot be measured"]})
-    context = absolute_checks(candidate, mc, inputs, settings)[1:] if candidate.usable else []
-    verdict, code = _decide(checks, COMPARE_GATING, settings["inconclusive_policy"])
+    verdict, code = _decide(checks, gating, settings["inconclusive_policy"])
     result = _envelope(cfg, settings, inputs, "compare-dev" if dev_only else "compare")
     result.update({
         "title": _title([candidate]),
         "baseline": baseline.describe(), "candidate": candidate.describe(),
+        "baseline_status": baseline.status,
         "notes": notes,
         "checks": checks,
         "context_checks": context,

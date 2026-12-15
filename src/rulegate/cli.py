@@ -33,13 +33,16 @@ class UsageError(Exception):
 # --- helpers ---------------------------------------------------------------------------
 
 def _load_cfg(path: str) -> dict[str, Any]:
-    from .evaluate import load_config
+    from .evaluate import config_problems, load_config
     p = Path(path)
     if not p.is_file():
         raise UsageError(f"configuration file {p} not found (pass --config)")
     cfg = load_config(p)
     if not isinstance(cfg, dict):
         raise UsageError(f"{p} is not a YAML mapping")
+    problems = config_problems(cfg)
+    if problems:
+        raise UsageError(f"{p}: {'; '.join(problems)} (a misspelt setting would be ignored)")
     return cfg
 
 
@@ -94,10 +97,10 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    return _compare_one(args, "compare-dev" if args.dev else "compare")
+    return int(_compare_one(args, "compare-dev" if args.dev else "compare")["exit_code"])
 
 
-def _compare_one(args: argparse.Namespace, stem: str) -> int:
+def _compare_one(args: argparse.Namespace, stem: str) -> dict[str, Any]:
     from .gate import compare_rules, load_rule_version, read_rule_at_ref, read_rule_file
     cfg = _load_cfg(args.config)
     _apply_policy(cfg, args.inconclusive_policy)
@@ -120,13 +123,16 @@ def _compare_one(args: argparse.Namespace, stem: str) -> int:
     candidate = load_rule_version("candidate", cand_path.as_posix(), read_rule_file(cand_path), extra)
     result = compare_rules(cfg, baseline, candidate, dev_only=args.dev)
     _emit(result, args, stem)
-    return int(result["exit_code"])
+    return result
 
 
 def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, Path, Path | None]]:
-    """(status, path, old path) of rule files added, modified, renamed or deleted since ``base_ref``.
+    """(status, path, old path) of gated rule files added, modified, renamed or deleted since ``base_ref``.
 
-    ``old path`` is set for a rename (status R): the baseline is read from the old name.
+    The diff covers the whole repository, so a move or rename is seen from both ends: a rule moved
+    out of the gated folder, or renamed to a name that is not a rule file (``x.yml.disabled``), is
+    a deletion (status D, ``path`` is the old name). ``old path`` is set for a rename into or
+    inside the folder (status R): the baseline is read from the old name.
     """
     if not base_ref or base_ref.startswith("-"):
         raise UsageError(f"invalid Git revision {base_ref!r}")
@@ -138,10 +144,15 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
     root = Path(top.stdout.strip())
     rel = folder.resolve().relative_to(root.resolve()).as_posix()
     diff = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--find-renames", "-z",
-                           f"{base_ref}...HEAD", "--", rel],
+                           f"{base_ref}...HEAD"],
                           capture_output=True, text=True, encoding="utf-8", check=False)
     if diff.returncode != 0:
         raise UsageError(f"git diff against {base_ref!r} failed: {diff.stderr.strip()}")
+
+    def gated(path: str) -> bool:
+        inside = rel == "." or path == rel or path.startswith(rel.rstrip("/") + "/")
+        return inside and path.endswith((".yml", ".yaml"))
+
     tokens = [t for t in diff.stdout.split("\0") if t]
     out: list[tuple[str, Path, Path | None]] = []
     i = 0
@@ -151,9 +162,44 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
             old, new, i = tokens[i + 1], tokens[i + 2], i + 3
         else:
             old, new, i = "", tokens[i + 1], i + 2
-        if new.endswith((".yml", ".yaml")):
+        if status == "R" and gated(old) and not gated(new):
+            out.append(("D", root / old, None))  # the gated rule left the folder or stopped being a rule
+        elif status == "D":
+            if gated(new):
+                out.append(("D", root / new, None))
+        elif gated(new):
             out.append((status, root / new, root / old if status == "R" else None))
     return sorted(out, key=lambda item: item[1].as_posix())
+
+
+def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int,
+                      policy: str) -> None:
+    """One line per changed rule, in the report folder and the GitHub job summary.
+
+    Verdicts are the gate's verdicts, never read back from exit codes: under the ``warn`` or
+    ``fail`` policy an INCONCLUSIVE rule keeps its verdict and only its exit code changes.
+    """
+    from .verdict import worst
+    verdict = worst(r["verdict"] for r in rows).value
+    lines = [f"## RuleGate pull-request gate: {verdict} (exit code {worst_code}, policy {policy})", "",
+             "| Rule | Change | Verdict | Exit | Report |", "|---|---|---|---:|---|"]
+    for r in rows:
+        lines.append(f"| `{r['rule']}` | {r['change']} | **{r['verdict']}** | {r['exit_code']} | "
+                     f"{r['report'] or r['reason']} |")
+    text = "\n".join(lines) + "\n"
+    if args.report_dir:
+        folder = Path(args.report_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "ci-summary.md").write_text(text, encoding="utf-8", newline="\n")
+        data = {"schema": "rulegate.ci-summary/1", "base_ref": args.base_ref, "exit_code": worst_code,
+                "verdict": verdict, "inconclusive_policy": policy, "rules": rows}
+        (folder / "ci-summary.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8",
+                                                newline="\n")
+        print(f"wrote {folder / 'ci-summary.md'}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if args.github_summary and summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(text)
 
 
 def cmd_ci(args: argparse.Namespace) -> int:
@@ -166,18 +212,34 @@ def cmd_ci(args: argparse.Namespace) -> int:
         print(f"no rule changed under {folder.as_posix()} since {args.base_ref}: nothing to gate")
         return 0
     order = {0: 0, 3: 1, 1: 2, 2: 3}
+    kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
     worst_code = 0
+    rows: list[dict[str, Any]] = []
     for status, path, old_path in changed:
+        rel_path = path.relative_to(Path(args.repo).resolve()) if path.is_relative_to(
+            Path(args.repo).resolve()) else path
+        row: dict[str, Any] = {"rule": rel_path.as_posix(), "change": kinds.get(status, status),
+                               "old_path": old_path.name if old_path else None, "report": None, "reason": ""}
         if status == "D":
-            print(f"FAIL   {path.name}: deleted; every scenario it detected is lost (review and gate by hand)")
-            code = EXIT_FAIL
+            reason = "deleted; every scenario it detected is lost (review and gate by hand)"
+            print(f"FAIL   {path.name}: {reason}")
+            code, verdict = EXIT_FAIL, "FAIL"
+            row["reason"] = reason
         else:
+            stem = f"compare-{path.stem}"
             sub = argparse.Namespace(**{**vars(args), "candidate": str(path), "baseline": None,
                                         "baseline_ref": args.base_ref, "baseline_path": old_path,
                                         "dev": False})
-            code = _compare_one(sub, f"compare-{path.stem}")
+            result = _compare_one(sub, stem)
+            code, verdict = int(result["exit_code"]), str(result["verdict"])
+            row["report"] = stem if args.report_dir else None
+        row.update({"verdict": verdict, "exit_code": code})
+        rows.append(row)
         if order[code] > order[worst_code]:
             worst_code = code
+    from .gate import gate_settings
+    policy = args.inconclusive_policy or str(gate_settings(cfg)["inconclusive_policy"])
+    _write_ci_summary(rows, args, worst_code, policy)
     return worst_code
 
 
@@ -420,6 +482,10 @@ def cmd_export(args: argparse.Namespace) -> int:
     if res.first is not None and res.last is not None:
         span = (res.last - res.first).total_seconds() / 3600
         print(f"  events  {_utc(res.first)} -> {_utc(res.last)} ({span:.2f} h from first to last event)")
+    if res.lookalike_accounts:
+        print(f"WARNING {res.lookalike_accounts} account value(s) have a private domain containing AUTHORI/AUTORI: "
+              "rules that filter SourceUser by substring skip them in raw data but not once pseudonymised, "
+              "so FP measured on this export can be higher", file=sys.stderr)
     return 0
 
 
@@ -484,13 +550,20 @@ def cmd_test_run(args: argparse.Namespace) -> int:
         print(f"wrote {md} and {js}")
     print(render_markdown(ev))
     print(f"test run {completed['run_id']} recorded as final in {log_path}")
+    print(f"commit {log_path} now: only committed records are protected against removal", file=sys.stderr)
     return int(completed["exit_code"])
 
 
 def cmd_test_log(args: argparse.Namespace) -> int:
-    from .testrun import TestRunLogError, render_log, runs
+    from .testrun import TestRunLogError, log_anchor, render_log, runs
     try:
-        print(render_log(runs(_log_path(_load_cfg(args.config), args.log))))
+        path = _log_path(_load_cfg(args.config), args.log)
+        state, _ = log_anchor(path)
+        print(render_log(runs(path)))
+        where = {"tracked": "tracked in Git", "untracked": "not tracked in Git"}.get(
+            state, "outside any Git repository")
+        print(f"\nLog {path}: {where}" + ("" if state == "tracked" else
+              " (records can be removed without trace: commit the log after each run)"))
     except TestRunLogError as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return EXIT_ERROR

@@ -79,6 +79,31 @@ def test_compare_exit_codes_and_reports(demo_dir, capsys, monkeypatch, tmp_path)
     assert run(cfg, "report", str(bad), "--format", "md") == 2
 
 
+def test_invalid_baseline_is_an_error_in_every_report_format(demo_dir, capsys, monkeypatch, tmp_path):
+    """v0.3.0: an invalid baseline and a silent candidate gave PASS, exit 0, an empty SARIF file."""
+    out, cfg = demo_dir
+    silent = tmp_path / "silent.yml"
+    silent.write_text((out / "rules" / "baseline.yml").read_text().replace("0x1fffff", "0xdeadbeef")
+                      .replace("0x1010", "0xdeadbee0").replace("0x1410", "0xdeadbee1")
+                      .replace("0x1438", "0xdeadbee2"), encoding="utf-8")
+    bad = (out / "rules" / "field-name-typo.yml").as_posix()
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    reports = tmp_path / "reports"
+    code = run(cfg, "compare", "--baseline", bad, "--candidate", str(silent), "--report-dir", str(reports),
+               "--format", "md,json,html,sarif", "--github-summary")
+    assert code == 2
+    result = json.loads((reports / "compare.json").read_text(encoding="utf-8"))
+    assert (result["verdict"], result["exit_code"], result["baseline_status"]) == ("ERROR", 2, "invalid")
+    assert "**Verdict: ERROR** (exit code 2" in (reports / "compare.md").read_text(encoding="utf-8")
+    assert '<span class="verdict">ERROR</span> exit code 2' in (reports / "compare.html").read_text(encoding="utf-8")
+    sarif = json.loads((reports / "compare.sarif").read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [(r["ruleId"], r["level"]) for r in sarif] == [("rulegate/baseline_validity", "error")]
+    assert sarif[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == bad
+    assert summary.read_text(encoding="utf-8").startswith("### RuleGate: ERROR")
+    capsys.readouterr()
+
+
 def test_compare_against_a_git_revision(demo_dir, tmp_path):
     out, cfg = demo_dir
     repo = tmp_path / "repo"
@@ -310,3 +335,91 @@ def test_compare_refuses_an_option_as_revision(demo_dir, capsys):
     out, cfg = demo_dir
     assert run(cfg, "compare", "--candidate", str(out / "rules" / "baseline.yml"), "--baseline-ref=-p") == 2
     assert "invalid Git revision" in capsys.readouterr().err
+
+
+def test_ci_removing_a_gated_rule_by_rename_or_move_fails(demo_dir, tmp_path, capsys):
+    # v0.3.1: renaming rules/lsass.yml to lsass.yml.disabled gated nothing (exit 0).
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    git, _commit = _git_repo(repo, {"rules/a.yml": base, "rules/b.yml": base, "attic/keep.txt": "x"})
+    args = ["ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules")]
+    subprocess.run([*git, "mv", "rules/a.yml", "rules/a.yml.disabled"], check=True)
+    subprocess.run([*git, "mv", "rules/b.yml", "attic/b.yml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "disable two rules"], check=True)
+    capsys.readouterr()
+    assert run(cfg, *args) == 1
+    printed = capsys.readouterr().out
+    assert "a.yml: deleted" in printed and "b.yml: deleted" in printed
+
+
+def test_ci_rule_moved_into_the_folder_keeps_its_baseline(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git, _commit = _git_repo(repo, {"attic/lsass.yml": (out / "rules" / "baseline.yml").read_text(),
+                                   "rules/README.md": "gated rules"})
+    (repo / "attic" / "lsass.yml").write_text((out / "rules" / "drop-full-access-mask.yml").read_text())
+    subprocess.run([*git, "mv", "attic/lsass.yml", "rules/lsass.yml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-am", "move and weaken"], check=True)
+    capsys.readouterr()
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules")) == 1
+    assert "attic/lsass.yml" in capsys.readouterr().out  # compared with the version it had before the move
+
+
+def test_ci_writes_a_summary_with_deletions(demo_dir, tmp_path, capsys, monkeypatch):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    _git, commit = _git_repo(repo, {"rules/gone.yml": base, "rules/kept.yml": base})
+    commit({"rules/gone.yml": None, "rules/kept.yml": (out / "rules" / "tighten-backup-agent.yml").read_text()})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    reports = tmp_path / "reports"
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "md,json", "--github-summary") == 1
+    data = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert data["verdict"] == "FAIL" and data["exit_code"] == 1
+    by_rule = {r["rule"]: r for r in data["rules"]}
+    assert by_rule["rules/gone.yml"]["change"] == "deleted" and by_rule["rules/gone.yml"]["verdict"] == "FAIL"
+    assert by_rule["rules/kept.yml"]["verdict"] == "PASS" and by_rule["rules/kept.yml"]["report"] == "compare-kept"
+    assert (reports / "compare-kept.md").exists() and (reports / "ci-summary.md").exists()
+    text = summary.read_text(encoding="utf-8")
+    assert "`rules/gone.yml` | deleted | **FAIL**" in text and "PASS (exit code 0" not in text
+
+
+@pytest.mark.parametrize(("policy", "code"), [("strict", 3), ("fail", 1), ("warn", 0)])
+def test_ci_summary_keeps_the_verdict_whatever_the_policy(demo_dir, tmp_path, policy, code):
+    # v0.3.1 patch 0007 wrote the verdict of the exit code: INCONCLUSIVE read PASS under warn, FAIL under fail.
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": (out / "rules" / "baseline.yml").read_text()})
+    commit({"rules/lsass.yml": (out / "rules" / "broaden-new-benign-alerts.yml").read_text()})
+    reports = tmp_path / "reports"
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "json", "--inconclusive-policy", policy) == code
+    data = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert (data["verdict"], data["exit_code"]) == ("INCONCLUSIVE", code)
+    assert [(r["verdict"], r["exit_code"]) for r in data["rules"]] == [("INCONCLUSIVE", code)]
+    heading = (reports / "ci-summary.md").read_text(encoding="utf-8").splitlines()[0]
+    assert heading == f"## RuleGate pull-request gate: INCONCLUSIVE (exit code {code}, policy {policy})"
+
+
+def test_ci_summary_names_the_policy_set_in_the_configuration(demo_dir, tmp_path):
+    out, cfg = demo_dir
+    data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    data["gate"] = {**(data.get("gate") or {}), "inconclusive_policy": "warn"}
+    warn_cfg = tmp_path / "warn.yaml"
+    warn_cfg.write_text(yaml.safe_dump(data), encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": (out / "rules" / "baseline.yml").read_text()})
+    commit({"rules/lsass.yml": (out / "rules" / "broaden-new-benign-alerts.yml").read_text()})
+    reports = tmp_path / "reports"
+    assert run(warn_cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "json") == 0
+    summary = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert (summary["verdict"], summary["inconclusive_policy"]) == ("INCONCLUSIVE", "warn")

@@ -25,12 +25,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .benign import Denominator, classify, dedup_key, lower_keys, parse_time
+from .benign import Denominator, classify, dedup_key, load_benign_manifest, lower_keys, parse_time
 from .datasets import (
     DEFAULT_MAX_DOWNLOAD_BYTES,
     DEFAULT_TIMEOUT_S,
     DatasetError,
     DatasetIntegrityError,
+    check_disjoint_splits,
     fetch_file,
     sha256_file,
 )
@@ -257,6 +258,32 @@ def short_host(name: Any) -> str:
     spellings of one machine, e.g. WIN-X and WIN-X.corp.example, are the same host)."""
     text = str(name or "?").strip().lower()
     return text.split(".", 1)[0] or "?"
+
+
+def check_benign_splits(cfg: dict[str, Any]) -> None:
+    """Benign dev and test parts share no file (SHA-256) and no declared host.
+
+    The protocol splits by host (BENIGN_PROTOCOL.md section 3): a host in both parts
+    lets tuning see the machines that support the FP verdict. Checks every benign
+    manifest kind together (public, JSON lines, lab) from the manifests alone.
+    """
+    benign_cfg = cfg.get("benign") or {}
+    items: list[tuple[str, str, str, str]] = []  # (sha256, host, split, label)
+    for m in benign_cfg.get("public_manifests") or []:
+        items += [(a.sha256, a.host, a.split, a.id) for a in load_public_manifest(m).assets]
+    for m in benign_cfg.get("jsonl_manifests") or []:
+        data = load_yaml_file(m)
+        files = data.get("files") if isinstance(data, dict) else None
+        if not isinstance(files, list):
+            raise DatasetError(f"{m}: a JSON-lines benign manifest needs files")
+        items += [(str(f.get("sha256", "")).lower(), str(f.get("host", "")), str(f.get("split")),
+                   str(f.get("file"))) for f in files if isinstance(f, dict)]
+    for m in benign_cfg.get("manifests") or []:
+        items += [(d.sha256, d.host, d.split, d.id) for d in load_benign_manifest(m)]
+    check_disjoint_splits(((f"sha256 {sha[:12]}", split, label) for sha, _, split, label in items if sha),
+                          "benign data file")
+    check_disjoint_splits(((f"host {short_host(host)}", split, label) for _, host, split, label in items
+                           if host.strip()), "benign host")
 
 
 def host_key(event: dict[str, Any]) -> str:

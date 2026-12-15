@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .datasets import DatasetError, DatasetIntegrityError, iter_events, sha256_file
+from .datasets import DatasetError, DatasetIntegrityError, check_disjoint_splits, iter_events, sha256_file
 from .safeio import load_yaml_file
 
 SPLITS = ("dev", "test")
@@ -336,4 +336,7 @@ def load_corpus(cfg: dict[str, Any]) -> Corpus | None:
     if not manifests:
         return None
     datasets = [d for m in manifests for d in load_benign_manifest(m)]
+    check_disjoint_splits(((f"sha256 {d.sha256[:12]}", d.split, d.id) for d in datasets), "benign data file")
+    check_disjoint_splits(((f"host {d.host.strip().lower().split('.', 1)[0]}", d.split, d.id) for d in datasets
+                           if d.host.strip()), "benign host")
     return build_corpus(datasets, cfg)
