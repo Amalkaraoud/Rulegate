@@ -65,10 +65,14 @@ rulegate ci --base-ref origin/main [--rules-dir DIR] [--repo DIR] [same options 
 ```
 
 Lists the rules under `--rules-dir` (default `rules.gating`) changed in `BASE...HEAD`,
-following renames. Each added or modified rule goes through `compare`; a renamed rule is
-compared with its old path; a deleted gated rule is a FAIL, because its detections are lost.
-No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`. Fetch the base
-history first (`actions/checkout` with `fetch-depth: 0`).
+following renames across the whole repository. Each added or modified rule goes through
+`compare`; a rule renamed or moved into the folder is compared with its old path; a deleted
+gated rule is a FAIL, because its detections are lost. A gated rule moved out of the folder, or
+renamed to a name that is not a rule file (for example `x.yml.disabled`), counts as deleted.
+No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`, with
+`ci-summary.md` and `ci-summary.json` listing every changed rule, its change, verdict and exit
+code (deletions included); `--github-summary` appends the same table to the job summary. Fetch
+the base history first (`actions/checkout` with `fetch-depth: 0`).
 
 ### `evaluate`: absolute checks
 

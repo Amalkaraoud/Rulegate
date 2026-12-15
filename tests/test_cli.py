@@ -335,3 +335,56 @@ def test_compare_refuses_an_option_as_revision(demo_dir, capsys):
     out, cfg = demo_dir
     assert run(cfg, "compare", "--candidate", str(out / "rules" / "baseline.yml"), "--baseline-ref=-p") == 2
     assert "invalid Git revision" in capsys.readouterr().err
+
+
+def test_ci_removing_a_gated_rule_by_rename_or_move_fails(demo_dir, tmp_path, capsys):
+    # v0.3.1: renaming rules/lsass.yml to lsass.yml.disabled gated nothing (exit 0).
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    git, _commit = _git_repo(repo, {"rules/a.yml": base, "rules/b.yml": base, "attic/keep.txt": "x"})
+    args = ["ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules")]
+    subprocess.run([*git, "mv", "rules/a.yml", "rules/a.yml.disabled"], check=True)
+    subprocess.run([*git, "mv", "rules/b.yml", "attic/b.yml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "disable two rules"], check=True)
+    capsys.readouterr()
+    assert run(cfg, *args) == 1
+    printed = capsys.readouterr().out
+    assert "a.yml: deleted" in printed and "b.yml: deleted" in printed
+
+
+def test_ci_rule_moved_into_the_folder_keeps_its_baseline(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git, _commit = _git_repo(repo, {"attic/lsass.yml": (out / "rules" / "baseline.yml").read_text(),
+                                   "rules/README.md": "gated rules"})
+    (repo / "attic" / "lsass.yml").write_text((out / "rules" / "drop-full-access-mask.yml").read_text())
+    subprocess.run([*git, "mv", "attic/lsass.yml", "rules/lsass.yml"], check=True)
+    subprocess.run([*git, "commit", "-q", "-am", "move and weaken"], check=True)
+    capsys.readouterr()
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules")) == 1
+    assert "attic/lsass.yml" in capsys.readouterr().out  # compared with the version it had before the move
+
+
+def test_ci_writes_a_summary_with_deletions(demo_dir, tmp_path, capsys, monkeypatch):
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    _git, commit = _git_repo(repo, {"rules/gone.yml": base, "rules/kept.yml": base})
+    commit({"rules/gone.yml": None, "rules/kept.yml": (out / "rules" / "tighten-backup-agent.yml").read_text()})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    reports = tmp_path / "reports"
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "md,json", "--github-summary") == 1
+    data = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert data["verdict"] == "FAIL" and data["exit_code"] == 1
+    by_rule = {r["rule"]: r for r in data["rules"]}
+    assert by_rule["rules/gone.yml"]["change"] == "deleted" and by_rule["rules/gone.yml"]["verdict"] == "FAIL"
+    assert by_rule["rules/kept.yml"]["verdict"] == "PASS" and by_rule["rules/kept.yml"]["report"] == "compare-kept"
+    assert (reports / "compare-kept.md").exists() and (reports / "ci-summary.md").exists()
+    text = summary.read_text(encoding="utf-8")
+    assert "`rules/gone.yml` | deleted | **FAIL**" in text and "PASS (exit code 0" not in text

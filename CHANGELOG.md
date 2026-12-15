@@ -39,6 +39,13 @@ regression tests and a targeted mutant in `tools/mutation_check.py`.
 - **Dev/held-out leakage was not checked.** A file (SHA-256) or cluster in both attack splits,
   or a file or declared host in both benign parts, is now refused.
 - **`evaluate`, `test-run` and `ablate` ignored `.yaml` rule files** that the gate read.
+- **A gated rule could leave the pull-request gate without a FAIL.** `ci` listed changes only
+  inside the gated folder and kept only `.yml`/`.yaml` names, so renaming `x.yml` to
+  `x.yml.disabled` gated nothing (exit 0). Moves and renames are now read over the whole
+  repository: a gated rule moved out or renamed to a non-rule name counts as deleted (FAIL),
+  and a rule moved into the folder is compared with its old version.
+- **Deleted rules left no report.** `ci` now writes `ci-summary.md` and `ci-summary.json`
+  (every changed rule, deletions included) and adds the table to the GitHub job summary.
 - **A misspelt configuration key was ignored silently** (for example `benign.public_manifest`,
   which measured no false positive). Unknown keys are now an error, exit 2.
 

@@ -13,8 +13,8 @@ RuleGate process. These are single runs, so treat differences under about 10 % a
 | `rulegate evaluate` (22 scenarios, 7,401 benign test events) | 15.5 s | 1.6 GB | 1 (benign rate FAIL) |
 | `rulegate compare` baseline vs candidate, full data | 15.1 s | 1.6 GB | 0 |
 | `rulegate datasets prepare` (7 benign archives, 621 MB) | 129 s | 33 MB | 0 |
-| Test suite (`pytest`, 385 tests in 0.3.1, without coverage) | about 38 s | | 0 |
-| Mutation check (31 mutants in 0.3.1) | about 105 s | | 0 |
+| Test suite (`pytest`, 388 tests in 0.3.1, without coverage) | about 38 s | | 0 |
+| Mutation check (33 mutants in 0.3.1) | about 110 s | | 0 |
 
 Where the time goes: in `evaluate` and `compare`, loading the seven OTRF compound campaigns
 (22,000 to 32,000 in-scope events each, after the Sysmon channel filter) into SQLite dominates;

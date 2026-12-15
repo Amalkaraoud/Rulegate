@@ -122,6 +122,10 @@ MUTANTS = (
            "    shared: list[str] = []", ("tests/test_split_leakage.py",)),
     Mutant("evaluate ignores .yaml rule files (v0.3.0)", "src/rulegate/evaluate.py",
            'RULE_PATTERNS = ("*.yml", "*.yaml")', 'RULE_PATTERNS = ("*.yml",)', ("tests/test_split_leakage.py",)),
+    Mutant("gated rule renamed to a non-rule name ignored (v0.3.1)", "src/rulegate/cli.py",
+           'if status == "R" and gated(old) and not gated(new):', 'if False:', ("tests/test_cli.py",)),
+    Mutant("deleted rules missing from the CI summary", "src/rulegate/cli.py",
+           "        rows.append(row)\n", "", ("tests/test_cli.py",)),
 )
 
 

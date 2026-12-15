@@ -127,9 +127,12 @@ def _compare_one(args: argparse.Namespace, stem: str) -> int:
 
 
 def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, Path, Path | None]]:
-    """(status, path, old path) of rule files added, modified, renamed or deleted since ``base_ref``.
+    """(status, path, old path) of gated rule files added, modified, renamed or deleted since ``base_ref``.
 
-    ``old path`` is set for a rename (status R): the baseline is read from the old name.
+    The diff covers the whole repository, so a move or rename is seen from both ends: a rule moved
+    out of the gated folder, or renamed to a name that is not a rule file (``x.yml.disabled``), is
+    a deletion (status D, ``path`` is the old name). ``old path`` is set for a rename into or
+    inside the folder (status R): the baseline is read from the old name.
     """
     if not base_ref or base_ref.startswith("-"):
         raise UsageError(f"invalid Git revision {base_ref!r}")
@@ -141,10 +144,15 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
     root = Path(top.stdout.strip())
     rel = folder.resolve().relative_to(root.resolve()).as_posix()
     diff = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--find-renames", "-z",
-                           f"{base_ref}...HEAD", "--", rel],
+                           f"{base_ref}...HEAD"],
                           capture_output=True, text=True, encoding="utf-8", check=False)
     if diff.returncode != 0:
         raise UsageError(f"git diff against {base_ref!r} failed: {diff.stderr.strip()}")
+
+    def gated(path: str) -> bool:
+        inside = rel == "." or path == rel or path.startswith(rel.rstrip("/") + "/")
+        return inside and path.endswith((".yml", ".yaml"))
+
     tokens = [t for t in diff.stdout.split("\0") if t]
     out: list[tuple[str, Path, Path | None]] = []
     i = 0
@@ -154,9 +162,38 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
             old, new, i = tokens[i + 1], tokens[i + 2], i + 3
         else:
             old, new, i = "", tokens[i + 1], i + 2
-        if new.endswith((".yml", ".yaml")):
+        if status == "R" and gated(old) and not gated(new):
+            out.append(("D", root / old, None))  # the gated rule left the folder or stopped being a rule
+        elif status == "D":
+            if gated(new):
+                out.append(("D", root / new, None))
+        elif gated(new):
             out.append((status, root / new, root / old if status == "R" else None))
     return sorted(out, key=lambda item: item[1].as_posix())
+
+
+def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int) -> None:
+    """One line per changed rule, in the report folder and the GitHub job summary."""
+    names = {0: "PASS", 1: "FAIL", 2: "ERROR", 3: "INCONCLUSIVE"}
+    lines = [f"## RuleGate pull-request gate: {names.get(worst_code, worst_code)} (exit code {worst_code})", "",
+             "| Rule | Change | Verdict | Exit | Report |", "|---|---|---|---:|---|"]
+    for r in rows:
+        lines.append(f"| `{r['rule']}` | {r['change']} | **{r['verdict']}** | {r['exit_code']} | "
+                     f"{r['report'] or r['reason']} |")
+    text = "\n".join(lines) + "\n"
+    if args.report_dir:
+        folder = Path(args.report_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "ci-summary.md").write_text(text, encoding="utf-8", newline="\n")
+        data = {"schema": "rulegate.ci-summary/1", "base_ref": args.base_ref, "exit_code": worst_code,
+                "verdict": names.get(worst_code), "rules": rows}
+        (folder / "ci-summary.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8",
+                                                newline="\n")
+        print(f"wrote {folder / 'ci-summary.md'}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if args.github_summary and summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(text)
 
 
 def cmd_ci(args: argparse.Namespace) -> int:
@@ -169,18 +206,32 @@ def cmd_ci(args: argparse.Namespace) -> int:
         print(f"no rule changed under {folder.as_posix()} since {args.base_ref}: nothing to gate")
         return 0
     order = {0: 0, 3: 1, 1: 2, 2: 3}
+    names = {0: "PASS", 1: "FAIL", 2: "ERROR", 3: "INCONCLUSIVE"}
+    kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
     worst_code = 0
+    rows: list[dict[str, Any]] = []
     for status, path, old_path in changed:
+        rel_path = path.relative_to(Path(args.repo).resolve()) if path.is_relative_to(
+            Path(args.repo).resolve()) else path
+        row: dict[str, Any] = {"rule": rel_path.as_posix(), "change": kinds.get(status, status),
+                               "old_path": old_path.name if old_path else None, "report": None, "reason": ""}
         if status == "D":
-            print(f"FAIL   {path.name}: deleted; every scenario it detected is lost (review and gate by hand)")
+            reason = "deleted; every scenario it detected is lost (review and gate by hand)"
+            print(f"FAIL   {path.name}: {reason}")
             code = EXIT_FAIL
+            row["reason"] = reason
         else:
+            stem = f"compare-{path.stem}"
             sub = argparse.Namespace(**{**vars(args), "candidate": str(path), "baseline": None,
                                         "baseline_ref": args.base_ref, "baseline_path": old_path,
                                         "dev": False})
-            code = _compare_one(sub, f"compare-{path.stem}")
+            code = _compare_one(sub, stem)
+            row["report"] = stem if args.report_dir else None
+        row.update({"verdict": names[code], "exit_code": code})
+        rows.append(row)
         if order[code] > order[worst_code]:
             worst_code = code
+    _write_ci_summary(rows, args, worst_code)
     return worst_code
 
 
