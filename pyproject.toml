@@ -78,7 +78,8 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.11"
-files = ["src/rulegate", "tools/branch_protection.py", "tools/pr_demo.py", "tools/benchmark.py", "tools/benign_breakdown.py"]
+files = ["src/rulegate", "tools/branch_protection.py", "tools/pr_demo.py", "tools/benchmark.py", "tools/benign_breakdown.py",
+         "tools/siem_parity.py"]
 mypy_path = "src"
 strict = true
 warn_unreachable = true

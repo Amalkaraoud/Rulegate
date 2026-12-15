@@ -159,6 +159,8 @@ MUTANTS = (
     Mutant("one manifest line promotes a corpus to validated_benign (v0.4)", "src/rulegate/corpora.py",
            '    if category == "validated_benign":\n        check_validation(data, path)\n    corpus = ',
            "    corpus = ", ("tests/test_corpora.py",)),
+    Mutant("SIEM parity PASS without proof that every event was ingested (v0.4)", "tools/siem_parity.py",
+           "        elif ingested is None:\n", "        elif False:\n", ("tests/test_siem_parity.py",)),
 )
 
 

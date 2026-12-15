@@ -23,7 +23,9 @@
   report counts the rules evaluated, but no multiple-comparison correction is applied.
 - **Sigma subset.** Rules run through the pySigma SQLite backend. Correlation rules, aggregations
   and backend-specific modifiers are not evaluated. Results describe the rule's logic on Sysmon
-  fields, not the behaviour of a given SIEM.
+  fields, not the behaviour of a given SIEM. A SIEM that compares strings case-sensitively can
+  lose an exclusion that RuleGate measures (docs/SIEM_ADAPTERS.md section 1); no SIEM parity
+  has been measured on a real installation.
 - **The rule-validation workflow has not run on GitHub.** The project CI (quality, tests on
   Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13, package, secret scan) ran green
   on GitHub for commit 36e231b (run 49617535321, 2026-12-15). The composite action and the

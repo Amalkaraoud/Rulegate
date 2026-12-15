@@ -54,6 +54,10 @@ All notable changes are listed here. Dates are in UTC.
   Markdown, JSON, HTML, SARIF and summary reports, and a check of every expected verdict.
 - docs/BENIGN_CORPUS_PROTOCOL.md: independence, review method, record template, data handling
   and the open dual-use decision for the next benign corpus.
+- `tools/siem_parity.py` and docs/SIEM_ADAPTERS.md: verified conversion commands for Splunk,
+  Lucene and ES|QL, and a parity test that joins the engine's alerts with a SIEM's exports on
+  (Computer, EventRecordID). Measured: if the exclusion list is compared case-sensitively, the
+  v0.3 revision brings no reduction (dev 120, test 6,315). No real SIEM has been validated.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 

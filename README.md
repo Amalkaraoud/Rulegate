@@ -215,6 +215,8 @@ output folder, the demo files are byte-identical across runs and across Python 3
   protocol and lab scripts for collecting validated benign data (not run by this project).
 - [docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md): how an independent benign
   corpus earns `validated_benign` (review record checked by RuleGate, no automatic promotion).
+- [docs/SIEM_ADAPTERS.md](docs/SIEM_ADAPTERS.md): converting a rule for Splunk or Elasticsearch
+  and measuring whether the SIEM flags the same events (no SIEM validated yet).
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 The French video, slides and [docs/DEMO.md](docs/DEMO.md) in `presentation/` describe the
