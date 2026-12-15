@@ -38,6 +38,10 @@ All notable changes are listed here. Dates are in UTC.
   `--apply --confirm OWNER/REPO`; the written ruleset is read back and compared.
 - The example pull-request workflow has no `paths:` filter: a required check that a filter skips
   keeps a pull request waiting forever.
+- `tools/pr_demo.py` and docs/PR_DEMO.md: a local detection repository on synthetic data, one
+  branch per scenario (PASS, lost detection, syntax error, new rule, noise under each policy,
+  deletion, disabling rename, gate relaxed in the same change), gated by `rulegate ci` with
+  Markdown, JSON, HTML, SARIF and summary reports, and a check of every expected verdict.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 

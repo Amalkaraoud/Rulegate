@@ -138,6 +138,8 @@ A red RuleGate check blocks a merge only when the target branch is protected and
 listed as a required status check (repository settings, branch protection or rulesets);
 otherwise it is only a signal. [docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md) explains
 the difference and `tools/branch_protection.py` applies the protection (dry run unless `--apply`).
+[docs/PR_DEMO.md](docs/PR_DEMO.md) runs ten pull-request scenarios locally on synthetic data
+(`tools/pr_demo.py`) and shows which ones a required check would block.
 
 ## Verdicts and exit codes
 
