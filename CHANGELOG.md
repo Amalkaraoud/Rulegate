@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Dates are in UTC.
 
-## 0.4.0 (unreleased, in preparation)
+## 0.4.0 (unreleased, prepared 2026-12-15)
 
 ### Changed
 

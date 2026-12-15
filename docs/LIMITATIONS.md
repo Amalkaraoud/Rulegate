@@ -1,4 +1,4 @@
-# Known limitations (v0.3.1)
+# Known limitations (v0.4)
 
 - **One behaviour.** Only Sysmon EID 10 accesses to LSASS (T1003.001) are covered by scenarios,
   labels and field validation. Other techniques need their own scenarios and labels.
