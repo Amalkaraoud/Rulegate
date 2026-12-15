@@ -78,7 +78,7 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.11"
-files = ["src/rulegate"]
+files = ["src/rulegate", "tools/branch_protection.py"]
 strict = true
 warn_unreachable = true
 

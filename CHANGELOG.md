@@ -28,6 +28,12 @@ All notable changes are listed here. Dates are in UTC.
   are left out of recall whatever the outcome and listed under `not_applicable`. On the public
   data shipped today no figure changes.
 - `must_not_alert_events` per scenario and `labelled_events` per check in the JSON report.
+- `tools/branch_protection.py` and docs/BRANCH_PROTECTION.md: a repository ruleset for the
+  default branch (no deletion, no force push, signed commits, pull request merged with a merge
+  commit, required GitHub Actions checks on an up-to-date branch, no bypass). Dry run unless
+  `--apply --confirm OWNER/REPO`; the written ruleset is read back and compared.
+- The example pull-request workflow has no `paths:` filter: a required check that a filter skips
+  keeps a pull request waiting forever.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 

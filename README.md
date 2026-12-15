@@ -136,7 +136,8 @@ Two different kinds of CI are involved, and only the second one judges rules:
 
 A red RuleGate check blocks a merge only when the target branch is protected and the check is
 listed as a required status check (repository settings, branch protection or rulesets);
-otherwise it is only a signal.
+otherwise it is only a signal. [docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md) explains
+the difference and `tools/branch_protection.py` applies the protection (dry run unless `--apply`).
 
 ## Verdicts and exit codes
 
