@@ -100,6 +100,9 @@ MUTANTS = (
            "    if shown.returncode != 0:\n        raise GateError(f\"cannot read",
            "    if shown.returncode != 0:\n        return None\n        raise GateError(f\"cannot read",
            ("tests/test_gate.py",)),
+    Mutant("overlapping queries counted twice (v0.3.0 double count)", "src/rulegate/engine.py",
+           "            if key not in seen:\n                seen.add(key)\n                results.append(row)",
+           "            results.append(row)", ("tests/test_engine.py", "tests/test_dedup_property.py")),
 )
 
 

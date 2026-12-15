@@ -472,3 +472,34 @@ def test_trivial_rule_fails(tmp_path):
     assert c["recall"]["detected"] == 6
     assert c["must_not_alert"]["verdict"] == "FAIL" and c["must_not_alert"]["count"] > 0
     assert r["verdict"] == "FAIL"
+
+
+def test_duplicated_condition_changes_no_measurement_and_no_verdict(demo_cfg):
+    """v0.3.0 doubled every count of a rule whose condition list repeats an item (benign alerts
+    6 -> 12, FP rate per 10k 82.4 -> 164.8 on the demo data). The engine now counts events."""
+    cfg, out = demo_cfg
+    base_text = read_rule_file(out / "rules" / "baseline.yml")
+    dup_text = base_text.replace("    condition: selection", "    condition:\n        - selection\n        - selection")
+    assert dup_text != base_text
+    base = load_rule_version("baseline", "rules/baseline.yml", base_text)
+    dup = load_rule_version("candidate", "rules/dup.yml", dup_text)
+    assert len(dup.queries) == 2 and len(base.queries) == 1
+    same = compare_rules(cfg, base, base)
+    doubled = compare_rules(cfg, base, dup)
+    assert doubled["verdict"] == same["verdict"] == "PASS"
+    assert doubled["measurements"]["candidate"] == same["measurements"]["candidate"]
+    strip = ("source",)
+    assert [{k: v for k, v in c.items() if k not in strip} for c in doubled["context_checks"]] == \
+           [{k: v for k, v in c.items() if k not in strip} for c in same["context_checks"]]
+    fp = {c["check"]: c for c in doubled["context_checks"]}["false_positive_rate"]
+    assert fp["alerts"] == 6
+    ev = evaluate_rules(cfg, [out / "rules" / "baseline.yml"])
+    ev_rule = ev["rules"][0]
+    tmp = out / "rules" / "dup-tmp.yml"
+    tmp.write_text(dup_text, encoding="utf-8")
+    try:
+        ev_dup = evaluate_rules(cfg, [tmp])["rules"][0]
+    finally:
+        tmp.unlink()
+    assert ev_dup["measurements"] == ev_rule["measurements"]
+    assert [c["verdict"] for c in ev_dup["checks"]] == [c["verdict"] for c in ev_rule["checks"]]

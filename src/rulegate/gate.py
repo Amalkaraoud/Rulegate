@@ -42,7 +42,7 @@ from .corpora import (
     short_host,
 )
 from .datasets import DatasetError, Scenario, cached_path, iter_events, load_manifest
-from .engine import SYSMON_CHANNEL, load_events, make_backend, run_rule
+from .engine import EVENT_KEY, SYSMON_CHANNEL, load_events, make_backend, run_rule
 from .evtxio import ReadReport
 from .fields import FieldReport, check_rule_fields
 from .metrics import concentration, matches
@@ -278,7 +278,9 @@ def load_scenarios(scenarios: list[Scenario], cache_dir: str | Path, event_ids: 
 
 
 def _row_key(row: dict[str, Any]) -> str:
-    return json.dumps(row, sort_keys=True, default=str)
+    """Identity of an alerted event within one loaded input (baseline and candidate run on the
+    same connection). v0.3.0 used the row's JSON, which merged distinct events with equal fields."""
+    return str(row[EVENT_KEY])
 
 
 def _classify_alert(alert: dict[str, Any], s: Scenario) -> str:
