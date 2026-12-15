@@ -12,6 +12,7 @@ is killed, 1 otherwise.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,10 @@ MUTANTS = (
            ("tests/test_datasets.py",)),
     Mutant("cached file accepted without its digest", "src/rulegate/datasets.py",
            "    if actual != scenario.sha256:", "    if False:", ("tests/test_datasets.py", "tests/test_cli.py")),
+    Mutant("YAML aliases accepted", "src/rulegate/safeio.py",
+           "            if isinstance(event, yaml.AliasEvent):", "            if False:", ("tests/test_safeio.py",)),
+    Mutant("SQLite authorizer allows writes", "src/rulegate/engine.py",
+           "    return sqlite3.SQLITE_DENY", "    return sqlite3.SQLITE_OK", ("tests/test_safeio.py",)),
 )
 
 
@@ -103,11 +108,13 @@ def run_mutant(m: Mutant, python: str, *, apply: bool = True) -> str:
             return "STALE (pattern not found exactly once)"
         if apply:
             target.write_text(text.replace(m.old, m.new), encoding="utf-8")
-        env_path = str(copy / "src")
+        # Inherit the environment so `git` and the system libraries are found on every OS (a fixed
+        # Unix PATH hid git on Windows); HOME points at the temporary folder so no user Git
+        # configuration applies, and PYTHONPATH makes the mutated copy win over any installed package.
+        env = {**os.environ, "PYTHONPATH": str(copy / "src"), "HOME": tmp}
         done = subprocess.run(
             [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
-            cwd=copy, capture_output=True, text=True, check=False,
-            env={"PYTHONPATH": env_path, "PATH": "/usr/bin:/bin", "HOME": tmp, "SYSTEMROOT": "C:\\Windows"},
+            cwd=copy, capture_output=True, text=True, check=False, env=env,
         )
         return "killed" if done.returncode != 0 else "SURVIVED"
 
