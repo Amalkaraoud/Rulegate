@@ -51,7 +51,8 @@ Tests that need the downloaded datasets skip when the cache is empty; run
 - **Dependencies.** Update `pyproject.toml`, then regenerate `uv.lock` and the hashed files in
   `requirements/`. Run `pip-audit`.
 - **Workflows.** Pin actions to a full commit SHA, keep `permissions` minimal, and run
-  `actionlint` and `zizmor`.
+  `actionlint` and `zizmor --offline --pedantic` on `.github/workflows/`, `action.yml` and
+  `examples/`.
 
 ## Commits
 

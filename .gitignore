@@ -22,6 +22,8 @@ data/
 
 # Machine-readable reports are regenerated on each run
 reports/*.json
+# Default output folder of `rulegate demo`
+/rulegate-demo/
 
 # Small public test fixtures (provenance in tests/fixtures/evtx/README.md) are versioned
 !tests/fixtures/evtx/*.evtx

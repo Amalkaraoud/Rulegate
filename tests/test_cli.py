@@ -264,7 +264,7 @@ def _git_repo(path, files):
 def test_ci_gates_every_changed_rule_and_a_regression_fails(demo_dir, tmp_path, capsys, monkeypatch):
     out, cfg = demo_dir
     rules = out / "rules"
-    repo = tmp_path / "detections repo"
+    repo = tmp_path / "détections repo"  # non-ASCII on purpose: Git output is UTF-8 on Windows too
     repo.mkdir()
     base = (rules / "baseline.yml").read_text()
     git, commit = _git_repo(repo, {"rules/lsass.yml": base, "rules/other.yml": base, "README.md": "x"})

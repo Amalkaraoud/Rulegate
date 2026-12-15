@@ -130,15 +130,16 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
     """
     if not base_ref or base_ref.startswith("-"):
         raise UsageError(f"invalid Git revision {base_ref!r}")
+    # Git prints paths in UTF-8 on every platform, whatever the locale code page.
     top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True, check=False)
+                         capture_output=True, text=True, encoding="utf-8", check=False)
     if top.returncode != 0:
         raise UsageError(f"{repo} is not a Git work tree")
     root = Path(top.stdout.strip())
     rel = folder.resolve().relative_to(root.resolve()).as_posix()
     diff = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--find-renames", "-z",
                            f"{base_ref}...HEAD", "--", rel],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, encoding="utf-8", check=False)
     if diff.returncode != 0:
         raise UsageError(f"git diff against {base_ref!r} failed: {diff.stderr.strip()}")
     tokens = [t for t in diff.stdout.split("\0") if t]

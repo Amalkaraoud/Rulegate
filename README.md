@@ -58,7 +58,7 @@ python3 -m venv .venv
 On Windows PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
+py -3 -m venv .venv              # any installed Python 3.11 or newer
 .\.venv\Scripts\python.exe -m pip install -e ".[evtx]"
 .\.venv\Scripts\rulegate.exe demo
 "Exit code: $LASTEXITCODE"

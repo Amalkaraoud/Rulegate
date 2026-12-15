@@ -95,7 +95,8 @@ def test_rule_versions():
 
 
 def test_read_rule_at_ref(tmp_path):
-    repo = tmp_path / "repo with space"
+    # A space and a non-ASCII letter: Git's UTF-8 output must not be decoded with the locale code page
+    repo = tmp_path / "repo with space é"
     repo.mkdir()
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
            "-c", "commit.gpgsign=false"]

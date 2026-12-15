@@ -183,14 +183,16 @@ def read_rule_at_ref(ref: str, path: str | Path, repo: str | Path = ".") -> str 
     if not ref or ref.startswith("-"):  # never let a revision be read as a git option
         raise GateError(f"invalid Git revision {ref!r}")
     repo_path = Path(repo)
+    # Git prints paths in UTF-8 on every platform; the locale code page (cp1252 on many Windows
+    # machines) would garble a non-ASCII folder name and break the relative path below.
     top = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True, check=False)
+                         capture_output=True, text=True, encoding="utf-8", check=False)
     if top.returncode != 0:
         raise GateError(f"{repo_path} is not a Git work tree: {top.stderr.strip()}")
     root = Path(top.stdout.strip())
     rel = Path(path).resolve().relative_to(root.resolve()).as_posix()
     check = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-                           capture_output=True, text=True, check=False)
+                           capture_output=True, text=True, encoding="utf-8", check=False)
     if check.returncode != 0:
         raise GateError(f"unknown Git revision {ref!r}")
     shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{rel}"],
