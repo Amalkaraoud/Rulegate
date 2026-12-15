@@ -23,6 +23,17 @@ python tools/mutation_check.py      # about 20 s; every mutant must be killed
 rulegate demo --out /tmp/rulegate-demo
 ```
 
+Secret scan (the CI `secrets` job runs the same check):
+
+```bash
+python -m pip install --require-hashes -r requirements/ci.txt -r requirements/secrets.txt
+git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
+```
+
+A finding that is not a secret is never silenced by editing the baseline by hand: regenerate it
+with `detect-secrets scan --exclude-secrets '^([a-fA-F0-9]{40}|[a-fA-F0-9]{64})$'` and explain
+the change in the pull request.
+
 Tests that need the downloaded datasets skip when the cache is empty; run
 `rulegate datasets fetch --attack-only` to enable them.
 
