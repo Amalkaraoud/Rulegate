@@ -420,6 +420,10 @@ def cmd_export(args: argparse.Namespace) -> int:
     if res.first is not None and res.last is not None:
         span = (res.last - res.first).total_seconds() / 3600
         print(f"  events  {_utc(res.first)} -> {_utc(res.last)} ({span:.2f} h from first to last event)")
+    if res.lookalike_accounts:
+        print(f"WARNING {res.lookalike_accounts} account value(s) have a private domain containing AUTHORI/AUTORI: "
+              "rules that filter SourceUser by substring skip them in raw data but not once pseudonymised, "
+              "so FP measured on this export can be higher", file=sys.stderr)
     return 0
 
 

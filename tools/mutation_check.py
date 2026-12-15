@@ -103,6 +103,12 @@ MUTANTS = (
     Mutant("overlapping queries counted twice (v0.3.0 double count)", "src/rulegate/engine.py",
            "            if key not in seen:\n                seen.add(key)\n                results.append(row)",
            "            results.append(row)", ("tests/test_engine.py", "tests/test_dedup_property.py")),
+    Mutant("system domains matched by substring (v0.3.0 AUTORITECH kept in clear)", "src/rulegate/export.py",
+           '    return "system" if d in _SYSTEM_DOMAINS else',
+           '    return "system" if "authori" in d or "autori" in d or d in _SYSTEM_DOMAINS else',
+           ("tests/test_export.py",)),
+    Mutant("shape check of the pseudonymised output skipped", "src/rulegate/export.py",
+           "            if residual:\n", "            if residual and False:\n", ("tests/test_export.py",)),
 )
 
 

@@ -9,7 +9,15 @@ from rulegate.__main__ import main
 from rulegate.benign import Denominator, classify
 from rulegate.datasets import iter_events, sha256_file
 from rulegate.engine import load_events, run_rule
-from rulegate.export import ExportError, Pseudonymizer, export, iter_xml_events, read_key_file
+from rulegate.export import (
+    ExportError,
+    Pseudonymizer,
+    export,
+    iter_xml_events,
+    lookalike_accounts,
+    read_key_file,
+    residual_identifiers,
+)
 
 XML = FIXTURES / "sysmon_events.xml"
 KEY = b"test-key-not-a-secret"
@@ -242,6 +250,120 @@ def test_sigmahq_sourceuser_filter_still_works_after_pseudonymisation():
         alerts = run_rule(conn, rule)
         conn.close()
         assert [a["EventRecordID"] for a in alerts] == [3]
+
+
+# Fictitious identities only (v0.3.0 kept them in clear: the system-domain test was a
+# substring search, so any domain containing AUTHORI/AUTORI passed as NT AUTHORITY).
+LOOKALIKES = [
+    {"Computer": "WS01.lab.example", "SourceUser": "AUTORITECH\\Alice", "TargetUser": "NT AUTHORITY\\SYSTEM",
+     "CommandLine": "runas /user:AUTORITECH\\Alice cmd"},
+    {"Computer": "WS01", "SourceUser": "MYAUTHORITYCORP\\bob", "TargetUser": "AUTORITE NT\\Système"},
+    {"Computer": "WS01", "SourceUser": "IIS APPPOOL\\AcmePayroll", "TargetUser": "NT-AUTORITÄT\\SYSTEM",
+     "CommandLine": "w3wp.exe -ap \"AcmePayroll\""},
+]
+
+
+def test_lookalike_system_domains_are_pseudonymised():
+    p = Pseudonymizer(KEY)
+    for event in LOOKALIKES:
+        p.learn(event)
+    out = [p.event(e) for e in LOOKALIKES]
+    text = " ".join(str(v) for e in out for v in e.values()).lower()
+    for private in ("autoritech", "alice", "myauthoritycorp", "bob", "acmepayroll"):
+        assert private not in text, private
+    assert out[0]["SourceUser"].startswith("dom-") and "\\user-" in out[0]["SourceUser"]
+    assert out[0]["CommandLine"] == f"runas /user:{out[0]['SourceUser']} cmd"
+    assert out[2]["SourceUser"].startswith("IIS APPPOOL\\user-")      # meaning kept, site name hidden
+    assert [e["TargetUser"] for e in out] == ["NT AUTHORITY\\SYSTEM", "AUTORITE NT\\Système",
+                                              "NT-AUTORITÄT\\SYSTEM"]
+    assert all(residual_identifiers(e) == [] for e in out)
+
+
+@pytest.mark.parametrize("kept", ["nt authority\\system", "AUTORITÉ NT\\SERVICE LOCAL", "AUTORIDAD NT\\SYSTEM",
+                                  "AUTORIDADE NT\\SISTEMA", "AUTORITÀ NT\\SYSTEM", " NT AUTHORITY \\SYSTEM"])
+def test_localised_system_domains_are_kept_by_exact_name(kept):
+    assert Pseudonymizer(KEY).account(kept) == kept
+
+
+def test_entra_id_sids_and_unknown_domains_are_pseudonymised():
+    p = Pseudonymizer(KEY)
+    sid = "S-1-12-1-1111111111-2222222222-3333333333-4444444444"
+    assert p.text(f"owner {sid}").startswith("owner sid-")
+    assert p.account("NT AUTHORITY2\\SYSTEM").startswith("dom-")   # exact names only
+    assert p.text("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464") .startswith("S-1-5-80")
+
+
+@pytest.mark.parametrize(("event", "finding"), [
+    ({"Computer": "WS01"}, "Computer: host name"),
+    ({"SourceUser": "AUTORITECH\\Alice"}, "SourceUser: account"),
+    ({"SourceUser": "IIS APPPOOL\\AcmePayroll"}, "SourceUser: account"),
+    ({"TargetUser": "dom-0123456789ab\\alice"}, "TargetUser: account"),
+    ({"User": "alice"}, "User: account"),
+    ({"UserID": "S-1-5-21-1111111111-2222222222-3333333333-1001"}, "UserID: account SID"),
+    ({"Image": "C:\\Users\\alice\\x.exe"}, "Image: profile directory"),
+])
+def test_residual_check_finds_identifiers_by_shape(event, finding):
+    assert residual_identifiers(event) == [finding]
+
+
+def test_residual_check_accepts_tokens_and_kept_values():
+    assert residual_identifiers({
+        "Computer": "host-0123456789ab", "SourceUser": "dom-0123456789ab\\user-0123456789ab",
+        "TargetUser": "NT AUTHORITY\\SYSTEM", "User": "SYSTEM", "EventID": 10,
+        "Image": "C:\\Users\\Public\\x.exe", "ParentImage": "C:\\Users\\user-0123456789ab\\y.exe",
+        "UserID": "S-1-5-18"}) == []
+
+
+def test_residual_check_blocks_output_the_learned_names_miss(tmp_path, monkeypatch):
+    """A miss that the learned-name leak check cannot see (the name was never
+    learned) is still refused by the shape check."""
+    p = Pseudonymizer(KEY)
+    monkeypatch.setattr(p, "learn", lambda event: None)
+    monkeypatch.setattr(p, "account", lambda value: value)
+    out = tmp_path / "out.jsonl"
+    with pytest.raises(ExportError, match=r"identifiers by shape: .*SourceUser: account"):
+        export(XML, out, p)
+    assert not out.exists() and not (tmp_path / "out.jsonl.part").exists()
+
+
+def test_lookalike_domains_are_counted_for_the_semantic_warning(tmp_path):
+    assert [lookalike_accounts(e) for e in LOOKALIKES] == [1, 1, 0]
+    assert lookalike_accounts({"SourceUser": "NT AUTHORITY\\SYSTEM", "TargetUser": "CORP\\alice"}) == 0
+    _, plain = exported(tmp_path)
+    res = export(XML, tmp_path / "p.jsonl", Pseudonymizer(KEY))
+    assert res.lookalike_accounts == sum(lookalike_accounts(e) for e in plain) == 0
+
+
+def test_sigmahq_filter_meaning_on_lookalike_domains_is_reported():
+    """The SigmaHQ filter skips AUTORITECH\\Alice in raw data (it only looks for a
+    substring); once pseudonymised the event alerts. The change can only add
+    alerts (conservative for FP) and the export warns about it."""
+    rule = ROOT / "rules" / "sigmahq" / "proc_access_win_lsass_memdump.yml"
+    base = {"EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "WS01",
+            "SourceImage": "C:\\Tools\\dumper.exe", "TargetImage": "C:\\Windows\\system32\\lsass.exe",
+            "GrantedAccess": "0x1fffff", "CallTrace": "C:\\Windows\\SYSTEM32\\dbghelp.dll+1234"}
+    events = [dict(base, EventRecordID=1, SourceUser="AUTORITECH\\Alice")]
+    p = Pseudonymizer(KEY)
+    found = []
+    for batch in (events, [p.event(e) for e in events]):
+        conn, _ = load_events(batch)
+        found.append(len(run_rule(conn, rule)))
+        conn.close()
+    assert found == [0, 1]
+    assert lookalike_accounts(events[0]) == 1
+
+
+def test_export_cli_warns_about_lookalike_domains(tmp_path, capsys):
+    xml = XML.read_text(encoding="utf-8").replace("CORP\\alice.martin", "AUTORITECH\\alice.martin")
+    assert "AUTORITECH" in xml
+    src = tmp_path / "lookalike.xml"
+    src.write_text(xml, encoding="utf-8")
+    key = tmp_path / "pseudo.key"
+    key.write_bytes(KEY)
+    out = tmp_path / "out.jsonl"
+    assert main(["export", str(src), str(out), "--key-file", str(key)]) == 0
+    assert "private domain containing AUTHORI/AUTORI" in capsys.readouterr().err
+    assert "autoritech" not in out.read_text(encoding="utf-8").lower()
 
 
 # --- CLI ---------------------------------------------------------------------------
