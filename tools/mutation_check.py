@@ -112,8 +112,11 @@ def run_mutant(m: Mutant, python: str, *, apply: bool = True) -> str:
         # Unix PATH hid git on Windows); HOME points at the temporary folder so no user Git
         # configuration applies, and PYTHONPATH makes the mutated copy win over any installed package.
         env = {**os.environ, "PYTHONPATH": str(copy / "src"), "HOME": tmp}
+        # A private --basetemp keeps pytest away from the shared temporary root, where a stale
+        # "pytest-current" link left by another run can fail the session on Windows.
         done = subprocess.run(
-            [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
+            [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--basetemp", str(Path(tmp) / "pytest"),
+             *m.tests],
             cwd=copy, capture_output=True, text=True, check=False, env=env,
         )
         return "killed" if done.returncode != 0 else "SURVIVED"
