@@ -94,6 +94,12 @@ MUTANTS = (
            "            if isinstance(event, yaml.AliasEvent):", "            if False:", ("tests/test_safeio.py",)),
     Mutant("SQLite authorizer allows writes", "src/rulegate/engine.py",
            "    return sqlite3.SQLITE_DENY", "    return sqlite3.SQLITE_OK", ("tests/test_safeio.py",)),
+    Mutant("invalid baseline compared against nothing (v0.3.0 false PASS)", "src/rulegate/gate.py",
+           "        checks.append(baseline_check(baseline))\n", "", ("tests/test_gate.py", "tests/test_cli.py")),
+    Mutant("Git read error taken for a new rule", "src/rulegate/gate.py",
+           "    if shown.returncode != 0:\n        raise GateError(f\"cannot read",
+           "    if shown.returncode != 0:\n        return None\n        raise GateError(f\"cannot read",
+           ("tests/test_gate.py",)),
 )
 
 

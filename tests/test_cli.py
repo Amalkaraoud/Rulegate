@@ -79,6 +79,31 @@ def test_compare_exit_codes_and_reports(demo_dir, capsys, monkeypatch, tmp_path)
     assert run(cfg, "report", str(bad), "--format", "md") == 2
 
 
+def test_invalid_baseline_is_an_error_in_every_report_format(demo_dir, capsys, monkeypatch, tmp_path):
+    """v0.3.0: an invalid baseline and a silent candidate gave PASS, exit 0, an empty SARIF file."""
+    out, cfg = demo_dir
+    silent = tmp_path / "silent.yml"
+    silent.write_text((out / "rules" / "baseline.yml").read_text().replace("0x1fffff", "0xdeadbeef")
+                      .replace("0x1010", "0xdeadbee0").replace("0x1410", "0xdeadbee1")
+                      .replace("0x1438", "0xdeadbee2"), encoding="utf-8")
+    bad = (out / "rules" / "field-name-typo.yml").as_posix()
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    reports = tmp_path / "reports"
+    code = run(cfg, "compare", "--baseline", bad, "--candidate", str(silent), "--report-dir", str(reports),
+               "--format", "md,json,html,sarif", "--github-summary")
+    assert code == 2
+    result = json.loads((reports / "compare.json").read_text(encoding="utf-8"))
+    assert (result["verdict"], result["exit_code"], result["baseline_status"]) == ("ERROR", 2, "invalid")
+    assert "**Verdict: ERROR** (exit code 2" in (reports / "compare.md").read_text(encoding="utf-8")
+    assert '<span class="verdict">ERROR</span> exit code 2' in (reports / "compare.html").read_text(encoding="utf-8")
+    sarif = json.loads((reports / "compare.sarif").read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [(r["ruleId"], r["level"]) for r in sarif] == [("rulegate/baseline_validity", "error")]
+    assert sarif[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == bad
+    assert summary.read_text(encoding="utf-8").startswith("### RuleGate: ERROR")
+    capsys.readouterr()
+
+
 def test_compare_against_a_git_revision(demo_dir, tmp_path):
     out, cfg = demo_dir
     repo = tmp_path / "repo"

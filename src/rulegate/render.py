@@ -19,6 +19,7 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 
 _CHECK_TITLES = {
     "validity": "Rule validity (syntax, log source, field names)",
+    "baseline_validity": "Baseline version validity",
     "regression": "Regression: scenarios lost or gained",
     "must_not_alert": "Alerts on labelled background activity",
     "must_not_alert_regression": "New alerts on labelled background activity",
@@ -257,7 +258,7 @@ def render_sarif(result: dict[str, Any]) -> str:
     results = []
     sources: list[tuple[str, dict[str, Any], bool]] = []
     if result["mode"].startswith("compare"):
-        sources = [(result["candidate"]["source"], c, g) for _, c, g in _checks_of(result)]
+        sources = [(c.get("source") or result["candidate"]["source"], c, g) for _, c, g in _checks_of(result)]
     else:
         for r in result["rules"]:
             sources += [(r["rule"]["source"], c, True) for c in r["checks"]]
