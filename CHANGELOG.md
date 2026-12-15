@@ -15,6 +15,10 @@ All notable changes are listed here. Dates are in UTC.
   FAIL on silence across every applicable labelled scenario, on a broken mandatory check or on
   a false-positive rate above budget on its lower bound. INCONCLUSIVE on missing,
   unrepresentative or uncertain data. ERROR on an invalid rule, configuration, data or run.
+- **A change may not relax its own gate.** `rulegate ci` fails a change that modifies gated rules
+  together with the configuration file or an attack or benign manifest inside the repository.
+  In 0.3 a pull request that lost a detection and raised `regression.max_lost` in the same
+  commit passed with exit 0, and so did one that removed the scenario it no longer detected.
 - **Missing evidence is never a PASS.** `must_not_alert` with no labelled background event and
   regression with no applicable scenario are INCONCLUSIVE (0.3: PASS). Recall with no labelled
   public scenario is INCONCLUSIVE (0.3: ERROR).

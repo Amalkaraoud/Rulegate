@@ -101,6 +101,21 @@ name in `examples/rulegate-pull-request.yml`), plus that repository's other chec
 (METHODOLOGY 2.1). With `warn`, an INCONCLUSIVE rule merges while its reports still say
 INCONCLUSIVE. Choose `warn` only as a recorded, temporary decision.
 
+**A pull request runs its own version of the workflow.** With the `pull_request` trigger, GitHub
+runs the workflow file of the pull request's merge commit. A pull request can therefore edit
+`.github/workflows/rulegate.yml` (pass `--inconclusive-policy warn`, point `--config` elsewhere,
+delete the job). Deleting or renaming the job leaves the required check missing, so the merge
+stays blocked; editing its options does not. RuleGate cannot see this from inside the job, so the
+control is a review of every change to `.github/` and to the gate inputs: a `CODEOWNERS` file
+that names the owners of `.github/`, `rulegate.yaml` and `datasets/`, and the ruleset's
+`require_code_owner_review` set to true once a second maintainer exists (it asks for a code
+owner's approval, and GitHub does not let the author approve her own pull request). Do not switch to
+`pull_request_target` to get around this: it runs with write permissions next to untrusted code.
+
+**A change may not rewrite its own gate inputs.** Since 0.4, `rulegate ci` fails a change that
+modifies gated rules together with the configuration file or a manifest it names (docs/CLI.md,
+`ci`): merge the gate change first, reviewed on its own, then the rules.
+
 ## 5. What has and has not been verified
 
 - Verified: the payload and the dry run, by unit tests with a fake GitHub

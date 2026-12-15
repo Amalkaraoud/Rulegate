@@ -31,6 +31,11 @@
 - **A red check does not block a merge by itself.** A failing workflow blocks a merge only if
   the branch is protected and the check is a required status check. The main branch of this
   repository is not protected (checked through the GitHub API on 2026-12-15).
+- **A pull request runs its own copy of the workflow.** With the `pull_request` trigger, a pull
+  request can edit the RuleGate job's options (policy, configuration path). RuleGate cannot detect
+  this from inside the job; only a code-owner review of `.github/` and of the gate inputs controls
+  it (docs/BRANCH_PROTECTION.md, section 4). RuleGate itself fails a change that edits gated rules
+  together with the configuration or a manifest, but not one that edits the workflow.
 - **Windows.** The test suite runs on Windows Server 2025 in CI. Tests that call Windows
   PowerShell 5.1 (`lab/`) are skipped on Linux.
 - **Zip archives** are decompressed as a stream without a decompressed-size limit; they are pinned by

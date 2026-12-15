@@ -74,6 +74,10 @@ No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`, 
 `ci-summary.md` and `ci-summary.json` listing every changed rule, its change, verdict and exit
 code (deletions included), the overall verdict and the INCONCLUSIVE policy in force. Verdicts are
 the gate's own: under `warn` an INCONCLUSIVE rule shows INCONCLUSIVE with exit 0, never PASS.
+A change that modifies gated rules **and** a gate input (the configuration file, or an attack or
+benign manifest it names, when they are inside the repository) is a FAIL, listed with change
+`gate inputs`: the rules would otherwise be judged by limits or scenarios the same change rewrote.
+A gate-input change alone gates nothing, exits 0 and is reported for review by hand.
 `--github-summary` appends the same table to the job summary. Fetch
 the base history first (`actions/checkout` with `fetch-depth: 0`).
 

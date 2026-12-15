@@ -98,6 +98,11 @@ by fields absent from the data is INCONCLUSIVE.
 scenario*. Partial misses go through the recall bounds, so that `recall.min` keeps its meaning.
 Failing on any single miss would amount to `recall.min: 1.0` on every labelled file, dev included.
 
+**Gate inputs.** A change is not judged by inputs it rewrote. `rulegate ci` fails a change that
+modifies gated rules together with the configuration or a manifest it names (a raised limit, a
+removed scenario, a relabelled file): this is a mandatory check in the sense of the FAIL row.
+Data files are pinned by SHA-256 in the manifests, so changing them needs a manifest change too.
+
 **False positives on presumed benign data.** A lower bound above the budget is FAIL on
 `presumed_benign` data as on `validated_benign` data. Some alerts there may be real attacks, but
 reporting the case as INCONCLUSIVE would let a noisy rule merge under the `warn` policy. The

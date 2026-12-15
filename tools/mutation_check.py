@@ -128,6 +128,10 @@ MUTANTS = (
            'code, verdict = int(result["exit_code"]), str(result["verdict"])',
            'code = int(result["exit_code"]); verdict = ("PASS", "FAIL", "ERROR", "INCONCLUSIVE")[code]',
            ("tests/test_cli.py",)),
+    Mutant("a change may rewrite its own gate inputs (v0.4)", "src/rulegate/cli.py",
+           ("    wanted = {p.resolve().relative_to(root).as_posix() for p in inputs"
+            " if p.resolve().is_relative_to(root)}"),
+           "    wanted: set[str] = set()", ("tests/test_cli.py",)),
     # v0.4 decision policy: missing evidence never reads as quality.
     Mutant("new rules compared with nothing by default (v0.4)", "src/rulegate/gate.py",
            '    "new_rule": "absolute",', '    "new_rule": "differential",',
