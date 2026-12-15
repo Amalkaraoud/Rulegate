@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulegate"
-version = "0.3.0"
+version = "0.3.1"
 description = "Regression gate for Sigma rule changes: lost detections, false-positive cost, honest INCONCLUSIVE"
 readme = "README.md"
 requires-python = ">=3.11"

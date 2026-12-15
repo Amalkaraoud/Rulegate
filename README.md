@@ -2,6 +2,9 @@
 
 # RuleGate
 
+[![CI](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml)
+![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+
 RuleGate decides whether a change to a Sigma detection rule can be merged. It replays pinned,
 public attack recordings and benign event corpora against the old and the new version of the
 rule, and answers five questions with evidence:
@@ -12,9 +15,10 @@ rule, and answers five questions with evidence:
 4. Can continuous integration accept the change (exit code)?
 5. Can anyone reproduce and audit the decision (pinned inputs, versioned JSON, SARIF)?
 
-Version 0.3.0. Scope today: Windows Sysmon process-access events (EID 10) aimed at LSASS
-(MITRE ATT&CK T1003.001). Status: research prototype, evaluated on public data only; the
-GitHub Actions workflow is written and validated locally but has not run on GitHub yet.
+Version 0.3.1. Scope today: Windows Sysmon process-access events (EID 10) aimed at LSASS
+(MITRE ATT&CK T1003.001). Status: research prototype, evaluated on public data only. The
+project CI runs on GitHub (Ubuntu and Windows, Python 3.11 to 3.13); the rule-validation
+workflow for pull requests has been simulated locally but not yet run on GitHub.
 
 ## Who it is for
 
@@ -121,6 +125,19 @@ jobs:
 
 Every option is in [docs/CLI.md](docs/CLI.md).
 
+Two different kinds of CI are involved, and only the second one judges rules:
+
+| | Software-quality CI | Rule-validation CI |
+|---|---|---|
+| File | [.github/workflows/ci.yml](.github/workflows/ci.yml) in this repository | [examples/rulegate-pull-request.yml](examples/rulegate-pull-request.yml), copied into a detection repository |
+| Question | Is RuleGate itself correct? | Can this rule change be merged? |
+| Runs | `ruff`, `mypy --strict`, tests on Ubuntu and Windows (Python 3.11 to 3.13), 95 % coverage gate, mutation check, secret scan, package build | `rulegate ci --base-ref origin/<base>` on the changed Sigma rules |
+| Status | green on GitHub ([badge](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml)) | simulated locally; no demonstration pull request on GitHub yet |
+
+A red RuleGate check blocks a merge only when the target branch is protected and the check is
+listed as a required status check (repository settings, branch protection or rulesets);
+otherwise it is only a signal.
+
 ## Verdicts and exit codes
 
 | Verdict | Exit | Meaning |
@@ -174,11 +191,13 @@ scenarios from 9 clusters cannot establish recall at 0.85. Details and the exact
 
 ## Quality checks
 
-Run locally on 2026-12-15 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
-`pytest` (312 tests; 96.9 % line and 91.6 % branch coverage with the public data downloaded; the CI gate requires 95 % combined line and branch coverage without it, 95.3 % measured), `ruff`, `mypy --strict`, a mutation check of
-19 targeted mutants in an isolated copy (`tools/mutation_check.py`), `pip-audit` on the hashed
-lock files, `actionlint` and `zizmor` on the workflows. Deterministic reports: with
-`SOURCE_DATE_EPOCH` set, the demo reports are byte-identical across Python 3.11 and 3.13.
+Run locally on 2026-12-15 for 0.3.1 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
+`pytest` (385 tests; 97.0 % line and 92.0 % branch coverage with the public data downloaded;
+the CI gate requires 95 % combined line and branch coverage without it, 95.5 % measured) on
+Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 31 targeted mutants in
+an isolated copy (`tools/mutation_check.py`), `pip-audit` on the hashed lock files, `actionlint`
+and `zizmor` on the workflows. Deterministic reports: with `SOURCE_DATE_EPOCH` set and the same
+output folder, the demo files are byte-identical across runs and across Python 3.11 and 3.13.
 
 ## Documentation
 

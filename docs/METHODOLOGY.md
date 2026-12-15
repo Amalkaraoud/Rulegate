@@ -32,10 +32,21 @@ the order ERROR > FAIL > INCONCLUSIVE > PASS.
 | Check | PASS | FAIL | INCONCLUSIVE | ERROR |
 |---|---|---|---|---|
 | Rule validity | parses, converts, every field known | | | parse/convert error, **unknown field**, empty query |
-| Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | baseline missing (new rule) or unusable | candidate cannot run |
+| Baseline validity | | | | the baseline exists but is invalid, or Git cannot read it |
+| Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | | candidate cannot run |
 | `must_not_alert` | no new violation vs baseline | new violations > `must_not_alert.max` (default 0) | | |
 | Recall (absolute) | cluster lower bound ≥ `recall.min` | cluster upper bound < `recall.min` | otherwise, or no held-out scenario | no `public_attack` scenario at all (synthetic data never counts) |
 | FP rate | upper bound ≤ budget, data sufficient, `validated_benign`, no data-quality note | lower bound > budget | otherwise, data insufficient, or data-quality notes (truncated file, cross-asset duplicates, lab validity problems) | a pinned input is missing or altered |
+
+A rule without baseline (new rule) is compared with an empty baseline under
+`gate.new_rule: differential` (default), or judged on the absolute recall and false-positive
+checks under `gate.new_rule: absolute`. An invalid baseline is never compared: the verdict is
+ERROR, because "nothing was detected before" cannot be told apart from "the old rule was
+broken" (v0.3.1; v0.3.0 gave PASS for an invalid baseline and a silent candidate).
+
+Every count is over distinct events: each input event gets an identity when it is loaded, and
+an event matched by several `condition` items of one rule counts once (v0.3.1; v0.3.0 counted
+it once per item).
 
 `must_not_alert` covers every scenario, synthetic ones included: labelled background activity is
 a fact about the file, not a statistical estimate, so even demonstration data may count against a

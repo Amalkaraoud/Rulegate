@@ -274,11 +274,23 @@ test-run log (`testrun.log` in `rulegate.yaml`, by default `reports/testrun-log.
   the run failed; `interrupted (no verdict)` means only `started` exists, because the process
   was killed. Results are shown only after `completed` is on disk.
 - **Retry.** After an aborted or interrupted run, the same test corpus can be evaluated again
-  only with the same rule files and settings. The new run records `retry_of`.
-- **Integrity.** Each record holds the SHA-256 of the previous line. An edited or removed record
-  breaks the chain, and RuleGate refuses to read or extend a broken log or one that ends with a
-  partial line. The log holds no event content and no absolute local path: commit it after
-  each run.
+  only with the same rule files, settings and RuleGate version, and only once the log, with the
+  interrupted run's `started` record, is committed in Git (v0.3.1). The new run records
+  `retry_of`.
+- **Integrity.** Each record holds the SHA-256 of the previous line. An edited record or a
+  record removed from the middle breaks the chain, and RuleGate refuses to read or extend a
+  broken log or one that ends with a partial line. The log holds no event content and no
+  absolute local path.
+- **Anchoring to Git (v0.3.1).** A hash chain cannot show that its *last* records were removed:
+  dropping the `completed` record turns a final run into an interrupted one. When the log is
+  tracked in Git, the version committed at HEAD must be a prefix of the file, otherwise every
+  new run and `test-log` stop with an error. Commit the log right after each run (`test-run`
+  reminds you); `test-log` says whether the log is tracked. Records not yet committed remain
+  removable without trace: this is a limit of any file kept on the same machine.
+- **One run at a time (v0.3.1).** A run creates `<log>.lock` exclusively before the seal check
+  and removes it after its last record, so two runs started together cannot both pass the seal.
+  A lock left by a killed process is never removed automatically: check the log with
+  `test-log`, then delete the lock file.
 - If the rule is changed after a test result has been seen, that test part is **spent**. A
   new verdict needs a fresh test collection (new period or new hosts).
 
@@ -322,15 +334,35 @@ test-run log (`testrun.log` in `rulegate.yaml`, by default `reports/testrun-log.
     1. it learns every private identifier in the file;
     2. it replaces them in their own fields and, as whole names, in every free-text field
        (for example a user name inside a `CommandLine`);
-    3. it refuses to write the output if any learned identifier remains.
-  - Well-known system accounts and SIDs (`NT AUTHORITY\SYSTEM` and its localised forms such
-    as `AUTORITE NT\Système`, `LOCAL SERVICE`, `NETWORK SERVICE`, `NT SERVICE\*`,
-    `BUILTIN\*`, `S-1-5-18`, ...) are **not** pseudonymised. Otherwise filters such as
+    3. it refuses to write the output if any learned identifier remains, or if an independent
+       check by shape finds one (v0.3.1): a host field that is not a token, an account field that
+       is neither a kept system account nor tokens, an account SID or a user profile folder
+       that is not a token. The error names the fields, never the values.
+  - Well-known system accounts and SIDs are **not** pseudonymised. Otherwise filters such as
     `SourceUser|contains: 'AUTHORI'` would stop working and create false FP. A test runs the
     SigmaHQ memdump rule before and after pseudonymisation and expects the same alerts.
+    - System domains are recognised by **exact name** (v0.3.1): `NT AUTHORITY` and its French,
+      German, Spanish, Portuguese and Italian forms (`AUTORITE NT`, `AUTORITÉ NT`,
+      `NT-AUTORITÄT`, `AUTORIDAD NT`, `AUTORIDADE NT`, `AUTORITÀ NT`), `NT SERVICE`, `BUILTIN`,
+      `Window Manager`, `Font Driver Host`; the names `SYSTEM`, `LOCAL SERVICE`,
+      `NETWORK SERVICE`; SIDs other than `S-1-5-21-...` and `S-1-12-1-...`.
+    - v0.3.0 used a substring test, so any domain containing `AUTHORI` or `AUTORI` (for example
+      a company domain `AUTORITECH`) was kept in clear with its user names.
+    - `IIS APPPOOL\<pool>` keeps its domain but the pool name, chosen by people (often a site or
+      customer name), is pseudonymised.
+    - A localised system domain missing from the list is pseudonymised (privacy first). Rules
+      that filter on it then see a token: this can add alerts, never hide one.
+    - When a private domain contains `AUTHORI` or `AUTORI`, the SigmaHQ filter skips its events
+      in raw data but not once pseudonymised. `export` counts these accounts and warns, because
+      false positives measured on that export can then be higher than on the raw data.
+  - Microsoft Entra ID account SIDs (`S-1-12-1-...`) are pseudonymised like domain SIDs
+    (v0.3.1).
   - **Residual risk.** Free text can hold personal data that is not an account, host or
-    profile name (for example a document title in a command line). Review a sample of each
-    export before sharing it beyond the lab.
+    profile name (for example a document title in a command line), and an account written in
+    free text without appearing in an account field (for example `runas /user:CORP\x` alone)
+    is not learned. User principal names (`user@domain`) in free text, the legacy
+    `Documents and Settings` profile path and profile paths written with `/` are not
+    recognised. Review a sample of each export before sharing it beyond the lab.
 
 ## 9. v0.2 tooling
 

@@ -41,7 +41,22 @@ Runs the baseline and the candidate on the same scenarios and benign data. Gatin
 validity, scenarios lost (FAIL if more than `gate.regression.max_lost`), new alerts on labelled
 `must_not_alert` events, new alerts on benign data. Recall and false-positive bounds of the
 candidate are reported as context. `--baseline-ref` reads the baseline from Git at the
-candidate's path (`git show REV:path`); a revision that is empty or starts with `-` is refused.
+candidate's path; a revision that is empty or starts with `-` is refused.
+
+The baseline has one of three statuses, recorded as `baseline_status` in the JSON report:
+
+| Baseline status | Meaning | Result |
+|---|---|---|
+| `valid` | the baseline parses, converts and uses known fields | differential checks |
+| `absent` | the path does not exist in that revision (a new rule) | `gate.new_rule` decides (below) |
+| `invalid` | the baseline exists but is broken (YAML, unknown field, conversion) | ERROR, exit 2, check `baseline_validity`, no comparison |
+
+A Git failure (unknown revision, unreadable object, a directory at that path) is an ERROR,
+never a new rule (v0.3.1; v0.3.0 read any `git show` failure as a new rule, and an invalid
+baseline with a silent candidate as PASS). `gate.new_rule` sets the policy for new rules:
+`differential` (default) runs the differential checks against an empty baseline, so a new rule
+that alerts on nothing passes them; `absolute` makes the recall and false-positive bounds
+gating checks for new rules.
 
 ### `ci`: every changed rule since a base revision
 
@@ -147,18 +162,21 @@ collect yourself in a lab. They are kept, tested, and use the same bounds-based 
 | `size --pilot PILOT.yaml` | derive the collection duration from 24 h pilot exports |
 | `export INPUT.xml OUTPUT` | convert Sysmon XML to pseudonymised JSON lines (`--key-file` or `RULEGATE_PSEUDO_KEY`) |
 | `lab-check` | compare the lab host records before the pilot |
-| `test-run` | the single evaluation on the sealed lab test part, appended to a hash-chained log |
-| `test-log` | list test runs and their status |
+| `test-run` | the single evaluation on the sealed lab test part, appended to a hash-chained log anchored to Git; one run at a time (`<log>.lock`) |
+| `test-log` | list test runs and their status, and whether the log is tracked in Git |
 | `ablate` | rule ablations on the lab dev part only; never gates |
 
 ## Configuration keys
 
-Unknown keys under `gate` are an error. The defaults are those of the shipped `rulegate.yaml`:
+Unknown top-level keys and unknown keys under `gate`, `rules`, `benign` and `testrun` are an
+error (exit 2), because a misspelt key would be ignored silently (v0.3.1). The defaults are
+those of the shipped `rulegate.yaml`:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `gate.confidence` | 0.95 | one-sided confidence of every bound |
 | `gate.inconclusive_policy` | strict | exit code mapping for INCONCLUSIVE |
+| `gate.new_rule` | differential | `differential` or `absolute`: how a rule without baseline is judged |
 | `gate.recall.min` | 0.85 | target recall, judged on the lower bound |
 | `gate.recall.unit` | cluster | `cluster` or `scenario`; cluster counts independent hosts or campaigns |
 | `gate.recall.split` | heldout | split used for recall outside `--dev` |
