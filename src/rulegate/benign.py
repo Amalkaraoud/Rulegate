@@ -10,9 +10,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import yaml
 
@@ -47,7 +48,7 @@ class Denominator:
     target_image_endswith: str = "\\lsass.exe"
 
     @classmethod
-    def from_config(cls, cfg: dict[str, Any]) -> "Denominator":
+    def from_config(cls, cfg: dict[str, Any]) -> Denominator:
         return cls(**((cfg.get("benign") or {}).get("denominator") or {}))
 
 
@@ -59,7 +60,7 @@ class Validity:
     positive_control_processes: tuple[str, ...] = ("\\MsMpEng.exe", "\\svchost.exe", "\\taskmgr.exe")
 
     @classmethod
-    def from_config(cls, cfg: dict[str, Any]) -> "Validity":
+    def from_config(cls, cfg: dict[str, Any]) -> Validity:
         raw = dict((cfg.get("benign") or {}).get("validity") or {})
         if "positive_control_processes" in raw:
             raw["positive_control_processes"] = tuple(raw["positive_control_processes"])
@@ -95,7 +96,7 @@ def as_int(value: Any) -> int | None:
 def parse_time(value: Any) -> dt.datetime | None:
     """Parse Sysmon UtcTime, ISO 8601 (Z, 7-digit fractions) or a YAML datetime; UTC."""
     if isinstance(value, dt.datetime):
-        return value.replace(tzinfo=dt.timezone.utc) if value.tzinfo is None else value.astimezone(dt.timezone.utc)
+        return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
     if not isinstance(value, str):
         return None
     m = _TIME_RE.match(value.strip())
@@ -105,11 +106,11 @@ def parse_time(value: Any) -> dt.datetime | None:
     micro = int((frac or "0")[:6].ljust(6, "0"))
     t = dt.datetime.fromisoformat(f"{date}T{clock}").replace(microsecond=micro)
     if tz in (None, "Z"):
-        return t.replace(tzinfo=dt.timezone.utc)
+        return t.replace(tzinfo=dt.UTC)
     sign = 1 if tz[0] == "+" else -1
     hours, minutes = int(tz[1:3]), int(tz[-2:])
     offset = dt.timezone(sign * dt.timedelta(hours=hours, minutes=minutes))
-    return t.replace(tzinfo=offset).astimezone(dt.timezone.utc)
+    return t.replace(tzinfo=offset).astimezone(dt.UTC)
 
 
 def event_time(event: dict[str, Any]) -> dt.datetime | None:
@@ -152,7 +153,10 @@ def classify(event: dict[str, Any], denom: Denominator) -> str | None:
 
 def dedup_key(event: dict[str, Any]) -> tuple[str, int]:
     ev = lower_keys(event)
-    return str(ev["computer"]).strip().lower(), as_int(ev["eventrecordid"])
+    record_id = as_int(ev["eventrecordid"])
+    if record_id is None:  # callers dedup valid events only; keep the key total anyway
+        record_id = -1
+    return str(ev["computer"]).strip().lower(), record_id
 
 
 def has_positive_control(events: Iterable[dict[str, Any]], processes: Iterable[str]) -> bool:
@@ -214,7 +218,7 @@ class Corpus:
     datasets: list[BenignDataset]
     eligible: list[dict[str, Any]] = field(default_factory=list)
     excluded_in_scope: list[dict[str, Any]] = field(default_factory=list)
-    exclusions: Counter = field(default_factory=lambda: Counter({s: 0 for s in EXCLUSION_STEPS}))
+    exclusions: Counter[str] = field(default_factory=lambda: Counter({s: 0 for s in EXCLUSION_STEPS}))
     lsass_candidates: int = 0
     invalid_reasons: list[str] = field(default_factory=list)
 

@@ -23,12 +23,13 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-from sigma.backends.sqlite import sqliteBackend
+from sigma.backends.sqlite import sqliteBackend  # type: ignore[attr-defined]
 from sigma.collection import SigmaCollection
-from sigma.pipelines.sysmon import sysmon_pipeline
+from sigma.pipelines.sysmon import sysmon_pipeline  # type: ignore[attr-defined]
 from sigma.processing.conditions import LogsourceCondition
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import AddConditionTransformation
@@ -74,9 +75,9 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
     rows: list[dict[str, Any]] = []
     for event in events:
         row: dict[str, Any] = {}
-        for key, value in event.items():
+        for key, raw in event.items():
             name = canonical.setdefault(key.lower(), key)
-            value = _normalise(value)
+            value = _normalise(raw)
             # Merge case-only duplicates: keep the first non-null value.
             if row.get(name) is None:
                 row[name] = value
@@ -99,7 +100,7 @@ def load_events(events: Iterable[dict[str, Any]]) -> tuple[sqlite3.Connection, i
 
     if columns:
         placeholders = ", ".join("?" for _ in columns)
-        insert = f"INSERT INTO {TABLE} ({', '.join(map(quote_ident, columns))}) VALUES ({placeholders})"
+        insert = f"INSERT INTO {TABLE} ({', '.join(map(quote_ident, columns))}) VALUES ({placeholders})"  # noqa: S608 # identifiers quoted, values bound
 
         def coerce(col: str, value: Any) -> Any:
             if value is None:
@@ -129,7 +130,7 @@ def channel_pipeline() -> ProcessingPipeline:
 
 
 def make_backend() -> sqliteBackend:
-    return sqliteBackend(processing_pipeline=sysmon_pipeline() + channel_pipeline())
+    return sqliteBackend(processing_pipeline=sysmon_pipeline() + channel_pipeline())  # type: ignore[no-untyped-call]
 
 
 def load_rule(path: str | Path) -> SigmaRule:
@@ -138,12 +139,12 @@ def load_rule(path: str | Path) -> SigmaRule:
 
 def convert_rule(path_or_yaml: str | Path) -> list[str]:
     """Convert a Sigma rule (file path or YAML text) to SQLite queries."""
-    text = path_or_yaml
-    if isinstance(path_or_yaml, Path) or (
-        isinstance(path_or_yaml, str) and "\n" not in path_or_yaml and Path(path_or_yaml).is_file()
-    ):
+    if isinstance(path_or_yaml, Path) or ("\n" not in path_or_yaml and Path(path_or_yaml).is_file()):
         text = Path(path_or_yaml).read_text(encoding="utf-8")
-    return make_backend().convert(SigmaCollection.from_yaml(text))
+    else:
+        text = path_or_yaml
+    queries: list[str] = make_backend().convert(SigmaCollection.from_yaml(text))
+    return queries
 
 
 def _existing_columns(conn: sqlite3.Connection) -> set[str]:

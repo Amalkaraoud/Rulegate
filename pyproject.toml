@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rulegate"
-version = "0.2.0.dev0"
-description = "Detection-as-code: test Sigma rules for recall and false positives"
+version = "0.3.0"
+description = "Regression gate for Sigma rule changes: lost detections, false-positive cost, honest INCONCLUSIVE"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Amal Karaoud" }]
@@ -13,14 +13,75 @@ dependencies = [
     "pysigma==2.4.0",
     "pysigma-backend-sqlite==2.3.0",
     "pysigma-pipeline-sysmon==3.0.0",
-    "pyyaml",
+    "pyyaml>=6.0",
+]
+
+keywords = ["sigma", "detection-engineering", "detection-as-code", "sysmon", "ci"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Topic :: Security",
+    "Private :: Do Not Upload",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+evtx = ["evtx==0.18.0"]
+dev = [
+    "evtx==0.18.0",
+    "build>=1.2",
+    "hypothesis>=6.100",
+    "mypy>=1.10",
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "types-PyYAML",
+]
+
+[project.scripts]
+rulegate = "rulegate.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Amalkaraoud/Rulegate"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["rulegate"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "BLE", "PIE", "RUF", "PLW", "ISC", "SIM", "S"]
+ignore = [
+    "S101",  # assert is how pytest checks; src/ uses explicit exceptions instead
+    "S603",  # subprocess calls use fixed argument lists, never a shell
+    "S607",  # `git` is resolved from PATH on purpose (Windows and Unix)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "BLE001"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/rulegate"]
+strict = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["sigma.*", "evtx", "evtx.*", "yaml"]
+ignore_missing_imports = true

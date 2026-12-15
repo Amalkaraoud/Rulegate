@@ -22,3 +22,16 @@ data/
 
 # Machine-readable reports are regenerated on each run
 reports/*.json
+
+# Small public test fixtures (provenance in tests/fixtures/evtx/README.md) are versioned
+!tests/fixtures/evtx/*.evtx
+
+# Test and tool caches
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/

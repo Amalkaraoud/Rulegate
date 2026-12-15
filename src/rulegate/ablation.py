@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import copy
 from collections import Counter
+from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import yaml
 
@@ -50,7 +51,7 @@ def _is_filter(name: str) -> bool:
     return name.lower().startswith("filter")
 
 
-def _maps(block: Any) -> list[tuple[int | None, dict]]:
+def _maps(block: Any) -> list[tuple[int | None, dict[str, Any]]]:
     if isinstance(block, dict):
         return [(None, block)]
     if isinstance(block, list):
@@ -58,7 +59,7 @@ def _maps(block: Any) -> list[tuple[int | None, dict]]:
     return []
 
 
-def value_variants(rule: dict[str, Any]) -> Iterator[tuple[str, str, Any, dict, dict]]:
+def value_variants(rule: dict[str, Any]) -> Iterator[tuple[str, str, Any, dict[str, Any], dict[str, Any]]]:
     """Yield (selection, field, value, only-variant, leave-one-out variant)."""
     detection = rule["detection"]
     for name, block in detection.items():
@@ -79,7 +80,7 @@ def value_variants(rule: dict[str, Any]) -> Iterator[tuple[str, str, Any, dict, 
                     yield name, field, value, only, loo
 
 
-def filter_variants(rule: dict[str, Any]) -> Iterator[tuple[str, dict]]:
+def filter_variants(rule: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield (filter name, variant with that filter disabled). Negated filters only."""
     condition = rule["detection"].get("condition")
     if not isinstance(condition, str) or "not" not in condition.lower().split():
@@ -97,7 +98,7 @@ def _first_module(calltrace: Any) -> str:
 
 
 def top_noise(alerts: list[dict[str, Any]], limit: int = 10) -> list[dict[str, Any]]:
-    counts = Counter()
+    counts: Counter[tuple[str, str, str]] = Counter()
     for alert in alerts:
         ev = lower_keys(alert)
         counts[(str(ev.get("sourceimage") or "-"), str(ev.get("grantedaccess") or "-"),
@@ -160,8 +161,10 @@ def ablate_rule(path: Path, role: str, m: _Measure) -> dict[str, Any]:
 def run_ablation(cfg: dict[str, Any], dev_manifest: str | Path) -> dict[str, Any]:
     """Ablations of every configured rule on the dev corpus of `dev_manifest`."""
     corpus = build_corpus(load_benign_manifest(dev_manifest), cfg, split="dev")  # refuses test entries
+    # Ablations guide tuning, so they read dev attack scenarios only: a held-out scenario
+    # seen here could no longer judge the tuned rule.
     scenarios = [(s, load_events(iter_events(cached_path(s, cfg["cache_dir"])))[0])
-                 for s in attack_scenarios(cfg)]
+                 for s in attack_scenarios(cfg) if s.split == "dev"]
     m = _Measure(corpus.eligible, scenarios)
     try:
         rules = [ablate_rule(path, role, m) for path, role in _rule_files(cfg)]
@@ -179,8 +182,8 @@ def _f(x: float | None) -> str:
 def render_ablation(result: dict[str, Any]) -> str:
     validity = "valid" if result["dev_valid"] else "INVALID: " + "; ".join(result["dev_invalid_reasons"])
     out = ["# Ablation (dev part only)", "",
-           f"- Dev denominator N = **{result['dev_n']}** eligible events (protocol 4.1 applied to dev). "
-           f"Corpus: {validity}",
+           (f"- Dev denominator N = **{result['dev_n']}** eligible events (protocol 4.1 applied to dev). "
+           f"Corpus: {validity}"),
            "- Ablations inform tuning only and never affect any exit code. The test part is not read.", ""]
     for r in result["rules"]:
         out += [f"## {r['file']} ({r['role']})", "",

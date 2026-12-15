@@ -25,19 +25,19 @@ def render_markdown(ev: dict[str, Any]) -> str:
         f"# RuleGate report: {ev['title']}",
         "",
         f"- RuleGate {ev['version']}, generated {ev['generated_at']}",
-        f"- Thresholds: recall >= {th['recall_min']:.0%}, FP <= {th['fp_per_10k_max']} per 10k benign events, "
-        f"benign corpus >= {th['min_benign_events']} events",
-        "- Recall = scenarios where the rule alerts on at least one *expected* event / applicable scenarios. "
-        "Alerts on other events of an attack file are not true positives.",
+        (f"- Thresholds: recall >= {th['recall_min']:.0%}, FP <= {th['fp_per_10k_max']} per 10k benign events, "
+        f"benign corpus >= {th['min_benign_events']} events"),
+        ("- Recall = scenarios where the rule alerts on at least one *expected* event / applicable scenarios. "
+        "Alerts on other events of an attack file are not true positives."),
         "- Gating rules (`rules/rulegate/`) decide the exit code; reference rules (`rules/sigmahq/`) never block.",
         "",
     ]
     run = ev.get("test_run")
     if run:
         retry = f", retry of {', '.join(r[:12] for r in run['retry_of'])}" if run["retry_of"] else ""
-        out += [f"**Single test run {run['run_id'][:12]}: {run['status']} verdict** (corpus "
+        out += [(f"**Single test run {run['run_id'][:12]}: {run['status']} verdict** (corpus "
                 f"{run['corpus_sha256'][:12]}, config {run['config_sha256'][:12]}, HEAD "
-                f"{run['head_commit'][:12]}{retry}). Recorded in the test-run log.", ""]
+                f"{run['head_commit'][:12]}{retry}). Recorded in the test-run log."), ""]
 
     for source in SOURCE_TYPES:
         scenarios = [s for s in ev["scenarios"] if s["source_type"] == source]
@@ -72,7 +72,7 @@ def render_markdown(ev: dict[str, Any]) -> str:
                 else:
                     mark = "detected" if x["detected"] else "missed"
                     cells.append(f"{mark} ({x['true_positive_alerts']} expected / {x['alerts']} alerts)")
-            out.append(_row([rule["file"]] + cells))
+            out.append(_row([rule["file"], *cells]))
         out.append("")
 
     out += render_fp_section(ev)
@@ -85,7 +85,8 @@ def render_markdown(ev: dict[str, Any]) -> str:
     errors = [r for r in ev["rules"] if r["error"]]
     if errors:
         out += ["", "## Rule errors", ""] + [f"- `{r['file']}`: {r['error']}" for r in errors]
-    out += ["", f"**Gate: {'FAIL' if ev['exit_code'] else 'PASS'}** (exit code {ev['exit_code']})", ""]
+    gate = {0: "PASS", 1: "FAIL", 2: "ERROR", 3: "INCONCLUSIVE"}.get(ev["exit_code"], "ERROR")
+    out += ["", f"**Gate: {gate}** (exit code {ev['exit_code']})", ""]
     return "\n".join(out)
 
 
@@ -102,15 +103,16 @@ def render_fp_section(ev: dict[str, Any]) -> list[str]:
     benign = ev.get("benign", {"present": False})
     out = ["## False positives (benign_lab, test part)", ""]
     if not benign["present"]:
-        return out + ["No benign corpus: FP status is `INCONCLUSIVE (no benign corpus)` for every rule.", ""]
+        return [*out, "No benign corpus: FP status is `INCONCLUSIVE (no benign corpus)` for every rule.", ""]
 
     validity = "valid" if benign["valid"] else "INVALID: " + "; ".join(benign["invalid_reasons"])
     out += [
-        f"- Common denominator N = **{benign['n']}** eligible events (Sysmon EID 10, Sysmon channel, "
-        f"LSASS target, valid base fields, duplicates removed). The same N is used for every rule.",
+        (f"- Common denominator N = **{benign['n']}** eligible events (Sysmon EID 10, Sysmon channel, "
+        f"LSASS target, valid base fields, duplicates removed). The same N is used for every rule."),
         f"- Corpus: {validity}",
-        f"- Verdict (option A): PASS if A x 10,000 / N <= {th['fp_per_10k_max']} with N >= "
-        f"{th['min_benign_events']}; Poisson bounds and concentration are indicators only.",
+        (f"- Verdict: with N >= {th['min_benign_events']}, PASS if the 95% one-sided Poisson upper "
+        f"bound on A x 10,000 / N is <= {th['fp_per_10k_max']}, FAIL if the lower bound is above "
+        f"it, INCONCLUSIVE otherwise; concentration is an indicator only."),
         "",
         _row(["Exclusion step", "Events removed"]), _row(["---"] * 2),
     ]
@@ -127,7 +129,7 @@ def render_fp_section(ev: dict[str, Any]) -> list[str]:
             _top(conc.get("by_host", [])), _top(conc.get("by_process", [])),
             "yes" if conc.get("concentrated") else "no", str(fp.get("alerts_outside_denominator", 0)),
         ]))
-    return out + [""]
+    return [*out, ""]
 
 
 def write_reports(ev: dict[str, Any], md_path: str | Path) -> tuple[Path, Path]:

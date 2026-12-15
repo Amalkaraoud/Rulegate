@@ -170,11 +170,13 @@ def render_lab(result: dict[str, Any]) -> str:
         out.append(f"| {h['token']} | {h['split']} | {h['os_build'] or '-'} | {h['sysmon_version'] or '-'} | "
                    f"{rules} | {', '.join(h['security_products']) or '-'} | {checks} |")
     prov = result["provenance"]
-    out += ["", f"Sysmon {prov['sysmon_version'] or '(differs or unknown)'}, configuration "
-                f"{(prov['sysmon_config_sha256'] or '(differs or unknown)')}, key id {prov['key_id']}"]
+    out += ["", (f"Sysmon {prov['sysmon_version'] or '(differs or unknown)'}, configuration "
+                f"{(prov['sysmon_config_sha256'] or '(differs or unknown)')}, key id {prov['key_id']}")]
     out += [f"PROBLEM {msg}" for msg in result["problems"]]
     out += [f"warning {msg}" for msg in result["warnings"]]
-    out.append("P0 gate: " + ("PASS (the pilot can start)" if result["ok"] else "FAIL (fix the problems, then re-run the host checks)"))
+    verdict = ("PASS (the pilot can start)" if result["ok"]
+               else "FAIL (fix the problems, then re-run the host checks)")
+    out.append("P0 gate: " + verdict)
     return "\n".join(out)
 
 
@@ -186,7 +188,7 @@ def pilot_manifest(result: dict[str, Any], today: dt.date | None = None) -> str:
     """
     if not result["ok"]:
         raise LabError("the P0 gate failed: no pilot manifest written")
-    today = today or dt.datetime.now(dt.timezone.utc).date()
+    today = today or dt.datetime.now(dt.UTC).date()
     header = (f"# Pilot manifest written by `rulegate lab-check` on {today.isoformat()} (protocol 3 and 6.1).\n"
               "# The split is fixed here, before the pilot: commit this file before collecting.\n"
               "# After the 24 h pilot, export each host into data/pilot/ with the same key and replace\n"

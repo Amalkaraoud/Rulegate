@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 import yaml
+from benign_factory import benign_events, config, write_corpus, write_rule
 
 import rulegate.testrun as testrun
 from rulegate.__main__ import main
@@ -20,8 +21,6 @@ from rulegate.testrun import (
     run_test_evaluation,
     runs,
 )
-
-from benign_factory import benign_events, config, write_corpus, write_rule
 
 SELECTION = "    TargetImage|endswith: '\\lsass.exe'\n    GrantedAccess: '0x1010'\n"
 
@@ -56,7 +55,7 @@ def repo(tmp_path):
     return root, gating, reference
 
 
-def make_cfg(tmp_path, repo, matches=4, n=15_000, corpus_id="t"):
+def make_cfg(tmp_path, repo, matches=8, n=15_000, corpus_id="t"):
     _, gating, reference = repo
     folder = tmp_path / corpus_id
     folder.mkdir(exist_ok=True)
@@ -72,7 +71,7 @@ def head(root):
 # --- final run ---------------------------------------------------------------------------------
 
 def test_final_run_records_provenance_fingerprints_n_results_and_exit_code(tmp_path, repo):
-    cfg = make_cfg(tmp_path, repo, matches=4)
+    cfg = make_cfg(tmp_path, repo, matches=8)
     log = tmp_path / "log.jsonl"
     completed, ev = run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
     started, done = read_log(log)
@@ -91,7 +90,7 @@ def test_final_run_records_provenance_fingerprints_n_results_and_exit_code(tmp_p
     assert done["n_eligible"] == 15_000
     gate = next(r for r in done["results"] if r["role"] == "gating")
     ref = next(r for r in done["results"] if r["role"] == "reference")
-    assert (gate["fp_status"], gate["fp_alerts"]) == ("FAIL", 4)
+    assert (gate["fp_status"], gate["fp_alerts"]) == ("FAIL", 8)
     assert ref["fp_status"] == "FAIL"
     assert done["exit_code"] == 1 and ev["exit_code"] == 1
 
@@ -102,10 +101,10 @@ def test_final_run_records_provenance_fingerprints_n_results_and_exit_code(tmp_p
 
 
 def test_pass_run_has_exit_code_0(tmp_path, repo):
-    completed, _ = run_test_evaluation(make_cfg(tmp_path, repo, matches=3), tmp_path / "log.jsonl",
+    completed, _ = run_test_evaluation(make_cfg(tmp_path, repo, matches=0), tmp_path / "log.jsonl",
                                        evaluate_fn=fp_only_evaluate)
     gate = next(r for r in completed["results"] if r["role"] == "gating")
-    assert gate["fp_status"] == "PASS" and gate["fp_per_10k"] == 2.0
+    assert gate["fp_status"] == "PASS" and gate["fp_per_10k"] == 0.0
     assert completed["exit_code"] == 0
 
 
@@ -177,7 +176,7 @@ def test_retry_after_interruption_with_same_rules_is_allowed_and_linked(tmp_path
     cfg, log = make_cfg(tmp_path, repo), tmp_path / "log.jsonl"
     with pytest.raises(KeyboardInterrupt):
         run_test_evaluation(cfg, log, evaluate_fn=lambda c: (_ for _ in ()).throw(KeyboardInterrupt()))
-    completed, ev = run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    _completed, ev = run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
     first, second = runs(log)
     assert (first["status"], second["status"]) == (ABORTED, FINAL)
     assert second["started"]["retry_of"] == [first["run_id"]]
@@ -219,7 +218,7 @@ def test_a_fresh_test_collection_can_be_evaluated(tmp_path, repo):
 
 @pytest.mark.parametrize("change", ["modified", "untracked"])
 def test_uncommitted_rule_is_refused_before_any_record(tmp_path, repo, change):
-    root, gating, _ = repo
+    _root, gating, _ = repo
     if change == "modified":
         (gating / "gate.yml").write_text((gating / "gate.yml").read_text() + "level: high\n")
     else:
@@ -276,7 +275,7 @@ def test_partial_last_line_blocks_new_runs(tmp_path, repo):
 # --- CLI ---------------------------------------------------------------------------------------------------
 
 def test_cli_results_only_after_the_completed_record(tmp_path, repo, monkeypatch, capsys):
-    cfg = make_cfg(tmp_path, repo, matches=4)
+    cfg = make_cfg(tmp_path, repo, matches=8)
     cfg_file, log, report = tmp_path / "rulegate.yaml", tmp_path / "log.jsonl", tmp_path / "out" / "run.md"
     cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     monkeypatch.setattr(testrun, "evaluate", fp_only_evaluate)
@@ -306,3 +305,11 @@ def test_cli_ctrl_c_gives_130_and_no_verdict(tmp_path, repo, monkeypatch, capsys
     captured = capsys.readouterr()
     assert "no verdict" in captured.err and "Gate:" not in captured.out
     assert [r["status"] for r in runs(log)] == [ABORTED]
+
+
+def test_a_log_record_without_run_id_is_refused(tmp_path):
+    from rulegate.testrun import TestRunLogError, _append, runs
+    log = tmp_path / "runs.jsonl"
+    _append(log, {"record": "started", "at": "x"})  # a well-chained record that lacks run_id
+    with pytest.raises(TestRunLogError, match="has no run_id"):
+        runs(log)

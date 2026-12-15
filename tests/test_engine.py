@@ -4,12 +4,11 @@ import shutil
 import sqlite3
 
 import pytest
+from conftest import FIXTURES, OWN_RULE, ROOT
 
-from rulegate.evaluate import evaluate, load_config
 from rulegate.datasets import iter_events, load_manifest
 from rulegate.engine import convert_rule, load_events, run_rule
-
-from conftest import FIXTURES, OWN_RULE, ROOT
+from rulegate.evaluate import evaluate, load_config
 
 
 def sources(alerts):
@@ -18,7 +17,7 @@ def sources(alerts):
 
 @pytest.fixture
 def eid10():
-    conn, n = load_events(iter_events(FIXTURES / "sysmon_eid10.jsonl"))
+    conn, _n = load_events(iter_events(FIXTURES / "sysmon_eid10.jsonl"))
     yield conn
     conn.close()
 
@@ -39,6 +38,7 @@ def test_untyped_text_eventid_silently_matches_nothing():
     conn.execute("CREATE TABLE logs (EventID)")
     conn.execute("INSERT INTO logs VALUES ('10')")
     assert conn.execute("SELECT * FROM logs WHERE EventID=10").fetchall() == []
+    conn.close()
 
 
 def test_eventid_is_stored_as_integer(eid10):
@@ -72,6 +72,7 @@ def test_case_only_field_names_are_merged():
     assert n == 3
     rule = rule_yaml("    ProcessID: 4242\n")
     assert len(run_rule(conn, rule)) == 2  # one event used ProcessId, the other ProcessID
+    conn.close()
 
 
 # Pitfall 4: Channel ---------------------------------------------------------------
@@ -93,6 +94,7 @@ def test_sqlite_equality_is_case_sensitive_by_default():
     conn.execute("CREATE TABLE logs (GrantedAccess TEXT)")
     conn.execute("INSERT INTO logs VALUES ('0x1FFFFF')")
     assert conn.execute("SELECT * FROM logs WHERE GrantedAccess='0x1fffff'").fetchall() == []
+    conn.close()
 
 
 def test_uppercase_granted_access_matches_lowercase_rule(eid10):
@@ -119,7 +121,7 @@ real_data = pytest.mark.skipif(not _real_data_available(), reason="run `python -
 
 def _config_at_root(tmp_path, gating_dir, reference_dir):
     cfg = load_config(ROOT / "rulegate.yaml")
-    cfg["manifests"] = [str(ROOT / m) for m in cfg["manifests"]]
+    cfg["manifests"] = [str(ROOT / "datasets" / "attack" / "manifest.yaml")]  # v0.2 dev scenarios
     cfg["cache_dir"] = str(ROOT / cfg["cache_dir"])
     cfg["rules"] = {"gating": str(gating_dir), "reference": str(reference_dir)}
     return cfg
@@ -142,5 +144,7 @@ def test_failing_gating_rule_exits_1_and_reference_never_blocks(tmp_path):
     shutil.copy(ROOT / "rules" / "sigmahq" / "proc_access_win_lsass_susp_access_flag.yml", weak)
     assert evaluate(_config_at_root(tmp_path, weak, ROOT / "rules" / "sigmahq"))["exit_code"] == 1
     # The same weak rule as reference only: the gate depends on the gating rule alone.
+    # The own rule detects 4/4, but four scenarios cannot prove recall >= 0.85 and no
+    # benign corpus is configured: INCONCLUSIVE (exit 3), never a PASS.
     ev = evaluate(_config_at_root(tmp_path, ROOT / "rules" / "rulegate", ROOT / "rules" / "sigmahq"))
-    assert ev["exit_code"] == 0
+    assert ev["exit_code"] == 3

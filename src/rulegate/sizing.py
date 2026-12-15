@@ -57,17 +57,17 @@ def load_pilot_manifest(path: str | Path) -> list[PilotHost]:
     return hosts
 
 
-def _count_host(host: PilotHost, denom: Denominator, processes) -> dict[str, Any]:
+def _count_host(host: PilotHost, denom: Denominator, processes: tuple[str, ...]) -> dict[str, Any]:
     if not host.path.exists():
         raise DatasetError(f"pilot host {host.host}: {host.path} not found")
     actual = sha256_file(host.path)
     if actual != host.sha256:
         raise DatasetIntegrityError(f"pilot host {host.host}: SHA-256 mismatch, expected {host.sha256}, got {actual}")
-    seen: set = set()
+    seen: set[tuple[str, int]] = set()
     eligible: list[dict[str, Any]] = []
     candidates = invalid = 0
-    access: Counter = Counter()
-    other: Counter = Counter()
+    access: Counter[str] = Counter()
+    other: Counter[str] = Counter()
     own = _short_name(host.host)
     for event in iter_events(host.path):
         name = _short_name(lower_keys(event).get("computer"))
@@ -159,9 +159,9 @@ def render_sizing(result: dict[str, Any]) -> str:
     notes = [f"{h['host']}: {h['other_host']} event(s) named after another host ({', '.join(h['other_hosts'])}) "
              "not counted; a clone keeps the Sysmon history of its source: check this export"
              for h in result["hosts"] if h["other_host"]]
-    out += [""] + notes if notes else []
-    out += ["", f"R_dev = {float(result['R_dev']):.1f} eligible events per 24 h, "
-                f"R_test = {float(result['R_test']):.1f} eligible events per 24 h"]
+    out += ["", *notes] if notes else []
+    out += ["", (f"R_dev = {float(result['R_dev']):.1f} eligible events per 24 h, "
+                f"R_test = {float(result['R_test']):.1f} eligible events per 24 h")]
     if result["undetermined"]:
         out.append("Duration cannot be determined: " + "; ".join(result["undetermined"]))
     else:

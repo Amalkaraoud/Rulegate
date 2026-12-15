@@ -1,22 +1,48 @@
-# RuleGate thresholds and rule locations (v0.2).
+# RuleGate configuration (v0.3). Paths are relative to the folder you run rulegate from.
+
+# v0.2 thresholds, kept for the lab protocol commands (test-run, ablate, size) and read by
+# the v0.3 gate as defaults for recall.min and fp.budget_per_10k.
 thresholds:
-  recall_min: 0.85          # minimum scenario-level recall for gating rules
-  fp_per_10k_max: 2         # option A: PASS if observed rate <= this, FAIL above
-  min_benign_events: 15000  # below this N, the FP status stays INCONCLUSIVE
+  recall_min: 0.85          # minimum recall, judged on its exact lower bound
+  fp_per_10k_max: 2         # FP budget, judged on exact Poisson bounds
+  min_benign_events: 15000  # v0.2 lab protocol: below this N the FP status is INCONCLUSIVE
 
 rules:
-  gating: rules/rulegate     # recall FAIL or FP FAIL here makes `evaluate` exit 1
-  reference: rules/sigmahq   # reported for comparison, never blocking
+  gating: rules/rulegate     # rules that `evaluate` gates by default
+  reference: rules/sigmahq   # v0.2 lab protocol: reported for comparison, never blocking
 
-# Attack datasets (public_attack). Benign data is never listed here.
+# Attack scenarios (public_attack). Each scenario declares split dev or heldout:
+# tuning (`--dev`, ablate) reads dev only; the gate judges recall on held-out by default.
 manifests:
   - datasets/attack/manifest.yaml
+  - datasets/attack/dev_evtx_to_mitre.yaml
+  - datasets/attack/heldout_otrf_compound.yaml
+  - datasets/attack/heldout_evtx_attack_samples.yaml
 
 cache_dir: data/cache
 
-# Benign corpus (docs/BENIGN_PROTOCOL.md). No manifest listed = no benign corpus,
-# so every rule reports "INCONCLUSIVE (no benign corpus)".
+# Download limits for `rulegate datasets fetch`; every file is checked against its SHA-256.
+datasets:
+  timeout_s: 60
+  max_download_mb: 200
+  max_extract_mb: 4096
+
+# v0.3 gate (docs/METHODOLOGY.md). Every key is optional; unknown keys are an error.
+gate:
+  confidence: 0.95
+  inconclusive_policy: strict     # strict: exit 3, fail: exit 1, warn: exit 0
+  recall: {min: 0.85, unit: cluster, split: heldout}
+  must_not_alert: {max: 0}
+  regression: {max_lost: 0}
+  fp: {budget_per_10k: 2.0, min_hosts: 3, max_host_share: 0.5, group_window_s: 60, max_new_alerts: 0}
+
+# Benign data. public_manifests: public corpora prepared by `rulegate datasets prepare`.
+# jsonl_manifests: your own pseudonymised JSON lines. manifests: the v0.2 lab protocol.
 benign:
+  public_manifests:
+    - datasets/benign/evtx_baseline.yaml
+  public_cache_dir: data/cache/public
+  jsonl_manifests: []
   manifests: []              # e.g. datasets/benign/manifest.yaml (see manifest.example.yaml)
   denominator:               # common to every rule (protocol 4.1)
     event_id: 10
@@ -28,7 +54,7 @@ benign:
     min_collection_days: 7
     positive_control_processes: ['\MsMpEng.exe', '\svchost.exe', '\taskmgr.exe']
 
-# Single test run (protocol 7.3): `python -m rulegate test-run` appends to this log.
+# Single test run (protocol 7.3): `rulegate test-run` appends to this log.
 # Append-only and hash-chained; holds hashes, counts and verdicts, no event content and
 # no local path. Commit it after each test run.
 testrun:

@@ -36,11 +36,12 @@ import json
 import os
 import subprocess
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import __version__
-from .benign import Denominator, Validity, load_benign_manifest
+from .benign import BenignDataset, Denominator, Validity, load_benign_manifest
 from .datasets import load_manifest, sha256_file
 from .evaluate import evaluate
 
@@ -78,7 +79,7 @@ def config_fingerprint(cfg: dict[str, Any]) -> str:
     })
 
 
-def sealed_test_datasets(cfg: dict[str, Any]) -> list:
+def sealed_test_datasets(cfg: dict[str, Any]) -> list[BenignDataset]:
     """Test-split benign datasets, each checked against its manifest SHA-256."""
     manifests = (cfg.get("benign") or {}).get("manifests") or []
     datasets = [d for m in manifests for d in load_benign_manifest(m) if d.split == "test"]
@@ -87,7 +88,7 @@ def sealed_test_datasets(cfg: dict[str, Any]) -> list:
     return datasets
 
 
-def corpus_fingerprint(datasets: list) -> str:
+def corpus_fingerprint(datasets: list[BenignDataset]) -> str:
     """SHA-256 over the test datasets: id, file hash, window and discarded flag."""
     return _canonical_sha256(sorted(
         ({"id": d.id, "sha256": d.sha256, "discarded": d.discarded,
@@ -119,8 +120,8 @@ def rule_provenance(cfg: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
     top = Path(_git(first, "rev-parse", "--show-toplevel")).resolve()
     head = _git(top, "rev-parse", "HEAD")
     rules = []
-    for path, role in files:
-        path = path.resolve()
+    for given, role in files:
+        path = given.resolve()
         if not path.is_relative_to(top):
             raise TestRunError(f"{path.name} is outside the Git repository of the rules")
         rel = path.relative_to(top).as_posix()
@@ -177,6 +178,8 @@ def runs(log_path: str | Path) -> list[dict[str, Any]]:
     by_id: dict[str, dict[str, Any]] = {}
     for record in read_log(log_path):
         rid, kind = record.get("run_id"), record.get("record")
+        if not isinstance(rid, str) or not rid:
+            raise TestRunLogError(f"record {kind!r} has no run_id")
         if kind == "started":
             if rid in by_id:
                 raise TestRunLogError(f"run {rid} started twice")
@@ -195,7 +198,7 @@ def runs(log_path: str | Path) -> list[dict[str, Any]]:
 
 
 def _now() -> str:
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def _check_seal(previous: list[dict[str, Any]], start: dict[str, Any]) -> list[str]:
@@ -254,7 +257,7 @@ def run_test_evaluation(cfg: dict[str, Any], log_path: str | Path,
         "head_commit": head, "rules": rules,
         "corpus_sha256": corpus_fingerprint(datasets),
         "test_datasets": sorted(({"id": d.id, "sha256": d.sha256, "discarded": d.discarded} for d in datasets),
-                                key=lambda x: x["id"]),
+                                key=lambda x: str(x["id"])),
         "config_sha256": config_fingerprint(cfg), "attack_datasets": attack,
     }
     start["retry_of"] = _check_seal(runs(log_path), start)
