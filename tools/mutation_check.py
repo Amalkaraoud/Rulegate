@@ -126,6 +126,10 @@ MUTANTS = (
            'if status == "R" and gated(old) and not gated(new):', 'if False:', ("tests/test_cli.py",)),
     Mutant("deleted rules missing from the CI summary", "src/rulegate/cli.py",
            "        rows.append(row)\n", "", ("tests/test_cli.py",)),
+    Mutant("CI summary verdict read back from the exit code (v0.3.1)", "src/rulegate/cli.py",
+           'code, verdict = int(result["exit_code"]), str(result["verdict"])',
+           'code = int(result["exit_code"]); verdict = ("PASS", "FAIL", "ERROR", "INCONCLUSIVE")[code]',
+           ("tests/test_cli.py",)),
 )
 
 

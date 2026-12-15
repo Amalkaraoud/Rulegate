@@ -192,9 +192,9 @@ scenarios from 9 clusters cannot establish recall at 0.85. Details and the exact
 ## Quality checks
 
 Run locally on 2026-12-15 for 0.3.1 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
-`pytest` (388 tests; 97.0 % line and 92.0 % branch coverage with the public data downloaded;
-the CI gate requires 95 % combined line and branch coverage without it, 95.7 % measured) on
-Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 33 targeted mutants in
+`pytest` (392 tests; 97.1 % line and 92.1 % branch coverage with the public data downloaded;
+the CI gate requires 95 % combined line and branch coverage without it, 95.5 % measured) on
+Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 34 targeted mutants in
 an isolated copy (`tools/mutation_check.py`), `pip-audit` on the hashed lock files, `actionlint`
 and `zizmor` on the workflows. Deterministic reports: with `SOURCE_DATE_EPOCH` set and the same
 output folder, the demo files are byte-identical across runs and across Python 3.11 and 3.13.

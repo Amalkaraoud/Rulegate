@@ -71,7 +71,9 @@ gated rule is a FAIL, because its detections are lost. A gated rule moved out of
 renamed to a name that is not a rule file (for example `x.yml.disabled`), counts as deleted.
 No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`, with
 `ci-summary.md` and `ci-summary.json` listing every changed rule, its change, verdict and exit
-code (deletions included); `--github-summary` appends the same table to the job summary. Fetch
+code (deletions included), the overall verdict and the INCONCLUSIVE policy in force. Verdicts are
+the gate's own: under `warn` an INCONCLUSIVE rule shows INCONCLUSIVE with exit 0, never PASS.
+`--github-summary` appends the same table to the job summary. Fetch
 the base history first (`actions/checkout` with `fetch-depth: 0`).
 
 ### `evaluate`: absolute checks

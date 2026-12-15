@@ -97,10 +97,10 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    return _compare_one(args, "compare-dev" if args.dev else "compare")
+    return int(_compare_one(args, "compare-dev" if args.dev else "compare")["exit_code"])
 
 
-def _compare_one(args: argparse.Namespace, stem: str) -> int:
+def _compare_one(args: argparse.Namespace, stem: str) -> dict[str, Any]:
     from .gate import compare_rules, load_rule_version, read_rule_at_ref, read_rule_file
     cfg = _load_cfg(args.config)
     _apply_policy(cfg, args.inconclusive_policy)
@@ -123,7 +123,7 @@ def _compare_one(args: argparse.Namespace, stem: str) -> int:
     candidate = load_rule_version("candidate", cand_path.as_posix(), read_rule_file(cand_path), extra)
     result = compare_rules(cfg, baseline, candidate, dev_only=args.dev)
     _emit(result, args, stem)
-    return int(result["exit_code"])
+    return result
 
 
 def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, Path, Path | None]]:
@@ -172,10 +172,16 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
     return sorted(out, key=lambda item: item[1].as_posix())
 
 
-def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int) -> None:
-    """One line per changed rule, in the report folder and the GitHub job summary."""
-    names = {0: "PASS", 1: "FAIL", 2: "ERROR", 3: "INCONCLUSIVE"}
-    lines = [f"## RuleGate pull-request gate: {names.get(worst_code, worst_code)} (exit code {worst_code})", "",
+def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int,
+                      policy: str) -> None:
+    """One line per changed rule, in the report folder and the GitHub job summary.
+
+    Verdicts are the gate's verdicts, never read back from exit codes: under the ``warn`` or
+    ``fail`` policy an INCONCLUSIVE rule keeps its verdict and only its exit code changes.
+    """
+    from .verdict import worst
+    verdict = worst(r["verdict"] for r in rows).value
+    lines = [f"## RuleGate pull-request gate: {verdict} (exit code {worst_code}, policy {policy})", "",
              "| Rule | Change | Verdict | Exit | Report |", "|---|---|---|---:|---|"]
     for r in rows:
         lines.append(f"| `{r['rule']}` | {r['change']} | **{r['verdict']}** | {r['exit_code']} | "
@@ -186,7 +192,7 @@ def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, wors
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "ci-summary.md").write_text(text, encoding="utf-8", newline="\n")
         data = {"schema": "rulegate.ci-summary/1", "base_ref": args.base_ref, "exit_code": worst_code,
-                "verdict": names.get(worst_code), "rules": rows}
+                "verdict": verdict, "inconclusive_policy": policy, "rules": rows}
         (folder / "ci-summary.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8",
                                                 newline="\n")
         print(f"wrote {folder / 'ci-summary.md'}", file=sys.stderr)
@@ -206,7 +212,6 @@ def cmd_ci(args: argparse.Namespace) -> int:
         print(f"no rule changed under {folder.as_posix()} since {args.base_ref}: nothing to gate")
         return 0
     order = {0: 0, 3: 1, 1: 2, 2: 3}
-    names = {0: "PASS", 1: "FAIL", 2: "ERROR", 3: "INCONCLUSIVE"}
     kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
     worst_code = 0
     rows: list[dict[str, Any]] = []
@@ -218,20 +223,23 @@ def cmd_ci(args: argparse.Namespace) -> int:
         if status == "D":
             reason = "deleted; every scenario it detected is lost (review and gate by hand)"
             print(f"FAIL   {path.name}: {reason}")
-            code = EXIT_FAIL
+            code, verdict = EXIT_FAIL, "FAIL"
             row["reason"] = reason
         else:
             stem = f"compare-{path.stem}"
             sub = argparse.Namespace(**{**vars(args), "candidate": str(path), "baseline": None,
                                         "baseline_ref": args.base_ref, "baseline_path": old_path,
                                         "dev": False})
-            code = _compare_one(sub, stem)
+            result = _compare_one(sub, stem)
+            code, verdict = int(result["exit_code"]), str(result["verdict"])
             row["report"] = stem if args.report_dir else None
-        row.update({"verdict": names[code], "exit_code": code})
+        row.update({"verdict": verdict, "exit_code": code})
         rows.append(row)
         if order[code] > order[worst_code]:
             worst_code = code
-    _write_ci_summary(rows, args, worst_code)
+    from .gate import gate_settings
+    policy = args.inconclusive_policy or str(gate_settings(cfg)["inconclusive_policy"])
+    _write_ci_summary(rows, args, worst_code, policy)
     return worst_code
 
 

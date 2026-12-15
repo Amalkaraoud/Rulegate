@@ -388,3 +388,38 @@ def test_ci_writes_a_summary_with_deletions(demo_dir, tmp_path, capsys, monkeypa
     assert (reports / "compare-kept.md").exists() and (reports / "ci-summary.md").exists()
     text = summary.read_text(encoding="utf-8")
     assert "`rules/gone.yml` | deleted | **FAIL**" in text and "PASS (exit code 0" not in text
+
+
+@pytest.mark.parametrize(("policy", "code"), [("strict", 3), ("fail", 1), ("warn", 0)])
+def test_ci_summary_keeps_the_verdict_whatever_the_policy(demo_dir, tmp_path, policy, code):
+    # v0.3.1 patch 0007 wrote the verdict of the exit code: INCONCLUSIVE read PASS under warn, FAIL under fail.
+    out, cfg = demo_dir
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": (out / "rules" / "baseline.yml").read_text()})
+    commit({"rules/lsass.yml": (out / "rules" / "broaden-new-benign-alerts.yml").read_text()})
+    reports = tmp_path / "reports"
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "json", "--inconclusive-policy", policy) == code
+    data = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert (data["verdict"], data["exit_code"]) == ("INCONCLUSIVE", code)
+    assert [(r["verdict"], r["exit_code"]) for r in data["rules"]] == [("INCONCLUSIVE", code)]
+    heading = (reports / "ci-summary.md").read_text(encoding="utf-8").splitlines()[0]
+    assert heading == f"## RuleGate pull-request gate: INCONCLUSIVE (exit code {code}, policy {policy})"
+
+
+def test_ci_summary_names_the_policy_set_in_the_configuration(demo_dir, tmp_path):
+    out, cfg = demo_dir
+    data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    data["gate"] = {**(data.get("gate") or {}), "inconclusive_policy": "warn"}
+    warn_cfg = tmp_path / "warn.yaml"
+    warn_cfg.write_text(yaml.safe_dump(data), encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": (out / "rules" / "baseline.yml").read_text()})
+    commit({"rules/lsass.yml": (out / "rules" / "broaden-new-benign-alerts.yml").read_text()})
+    reports = tmp_path / "reports"
+    assert run(warn_cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--format", "json") == 0
+    summary = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert (summary["verdict"], summary["inconclusive_policy"]) == ("INCONCLUSIVE", "warn")

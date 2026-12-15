@@ -46,6 +46,9 @@ regression tests and a targeted mutant in `tools/mutation_check.py`.
   and a rule moved into the folder is compared with its old version.
 - **Deleted rules left no report.** `ci` now writes `ci-summary.md` and `ci-summary.json`
   (every changed rule, deletions included) and adds the table to the GitHub job summary.
+  The summary gives the gate's own verdict and names the INCONCLUSIVE policy: a verdict is
+  never read back from an exit code, so INCONCLUSIVE stays INCONCLUSIVE under `warn` (exit 0)
+  and `fail` (exit 1) instead of showing as PASS or FAIL.
 - **A misspelt configuration key was ignored silently** (for example `benign.public_manifest`,
   which measured no false positive). Unknown keys are now an error, exit 2.
 
