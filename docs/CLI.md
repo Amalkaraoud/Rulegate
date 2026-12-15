@@ -1,0 +1,173 @@
+# RuleGate command line (v0.3)
+
+Every command reads `rulegate.yaml` from the current folder unless `--config PATH` is given
+before the command name. Paths inside the configuration are relative to the folder you run
+RuleGate from. `rulegate --help` and `rulegate COMMAND --help` print the same options as below.
+
+```
+rulegate [--config CONFIG] COMMAND [options]
+rulegate --version
+python -m rulegate ...        # same thing without the console script
+```
+
+## Exit codes
+
+| Code | Verdict | Commands |
+|---:|---|---|
+| 0 | PASS | evaluate, compare, ci; success for the other commands |
+| 1 | FAIL | evaluate, compare, ci |
+| 2 | ERROR | any command: invalid input, unknown field, altered dataset, Git error, unexpected exception; `demo` when a case misses its expected verdict |
+| 3 | INCONCLUSIVE | evaluate, compare, ci with `--inconclusive-policy strict` (default) |
+| 130 | interrupted | any command stopped with Ctrl+C |
+
+When several rules or checks are combined, the worst outcome wins in the order
+PASS < INCONCLUSIVE < FAIL < ERROR. An error is never reported as PASS.
+
+`--inconclusive-policy` changes only the exit code of an INCONCLUSIVE result: `strict` exits 3,
+`fail` exits 1, `warn` exits 0. The verdict printed and written in the reports stays
+INCONCLUSIVE. The default comes from `gate.inconclusive_policy` in the configuration.
+
+## Measuring commands
+
+### `compare`: the differential gate for one rule
+
+```
+rulegate compare --candidate NEW.yml (--baseline OLD.yml | --baseline-ref REV) [--repo DIR]
+                 [--dev] [--inconclusive-policy strict|fail|warn]
+                 [--report-dir DIR] [--format md,json,html,sarif,summary] [--json] [--github-summary]
+```
+
+Runs the baseline and the candidate on the same scenarios and benign data. Gating checks: rule
+validity, scenarios lost (FAIL if more than `gate.regression.max_lost`), new alerts on labelled
+`must_not_alert` events, new alerts on benign data. Recall and false-positive bounds of the
+candidate are reported as context. `--baseline-ref` reads the baseline from Git at the
+candidate's path (`git show REV:path`); a revision that is empty or starts with `-` is refused.
+
+### `ci`: every changed rule since a base revision
+
+```
+rulegate ci --base-ref origin/main [--rules-dir DIR] [--repo DIR] [same options as compare]
+```
+
+Lists the rules under `--rules-dir` (default `rules.gating`) changed in `BASE...HEAD`,
+following renames. Each added or modified rule goes through `compare`; a renamed rule is
+compared with its old path; a deleted gated rule is a FAIL, because its detections are lost.
+No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`. Fetch the base
+history first (`actions/checkout` with `fetch-depth: 0`).
+
+### `evaluate`: absolute checks
+
+```
+rulegate evaluate [RULES ...] [--dev] [same report and policy options]
+```
+
+Without arguments, evaluates every rule of `rules.gating`. Reports recall with exact one-sided
+bounds (cluster unit by default), `must_not_alert` violations and the benign alert rate with
+exact Poisson bounds. Recall is ERROR when no `public_attack` scenario is available, for
+example on synthetic data only. `--dev` restricts the run to dev scenarios and the dev part of
+the benign data, for tuning; the held-out data is never read with `--dev`.
+
+### Report options (evaluate, compare, ci)
+
+- `--report-dir DIR` writes `<name>.md`, `.json`, `.html` and `.sarif` (default set). The
+  `summary` format writes the short Markdown used for `$GITHUB_STEP_SUMMARY`.
+- `--json` prints the JSON result to standard output instead of Markdown.
+- `--github-summary` appends the summary to the file named by `$GITHUB_STEP_SUMMARY`, if set.
+- With `SOURCE_DATE_EPOCH` set, `generated_at` is fixed and the run duration is left out, so identical
+  inputs give identical files. `rulegate demo` always sets it.
+
+The JSON result carries `schema_version`, the RuleGate version, rule and dataset SHA-256
+digests, every check with its measurement and reasons, and per-scenario results. The HTML report
+is a single file with no external resource and a restrictive Content-Security-Policy.
+
+### `report`: render a saved result
+
+```
+rulegate report RESULT.json --format md|json|html|sarif|summary [--out FILE]
+```
+
+Re-renders a JSON written by `evaluate`, `compare` or `ci`. An unknown `schema_version` is an
+ERROR.
+
+## Data commands
+
+### `datasets`
+
+```
+rulegate datasets list|size|fetch|verify|prepare [--split dev|heldout|test] [--attack-only] [--delete-archives]
+```
+
+- `list`: every pinned scenario and benign asset with its split, cluster or host, source and
+  licence (and category and size for benign assets).
+- `size`: benign download size and free disk space before fetching.
+- `fetch`: download over HTTPS only (or `file://` for a local mirror), enforce
+  `datasets.max_download_mb` while streaming, verify the SHA-256 pin. Files already cached with
+  the right digest are kept. Nothing from a dataset is ever executed: zip members are parsed in
+  memory as JSON lines, and from a tar archive only the one named regular file is extracted,
+  under a flat name, after size and free-space checks.
+- `verify`: recompute every cached digest; exit 2 if one is missing or altered.
+- `prepare`: convert the benign EVTX archives to JSON lines and split them by host into dev and
+  test parts. `--delete-archives` removes each archive once its prepared file is written.
+
+`rulegate fetch` is the v0.2 alias for downloading the attack scenarios.
+
+### `validate`
+
+```
+rulegate validate RULE.yml [RULE.yml ...]
+```
+
+Checks YAML, log source, field names against the Sysmon schema (plus `fields.extra` in the
+configuration) and conversion to SQL. Exit 0 or 2.
+
+### `doctor`
+
+Prints the RuleGate and Python versions, required packages, the optional `evtx` package, Git,
+the configuration, the pinned scenarios and how many are cached, the benign manifests and free
+disk space. Exit 2 if a required package or the configuration is broken.
+
+### `demo`
+
+```
+rulegate demo [--out DIR] [--format FORMAT]
+```
+
+Writes a self-contained synthetic project under `DIR` (default `rulegate-demo`) and runs five
+rule changes, one per verdict. Prints a table and writes `SUMMARY.md` and the reports. Exit 0
+when every case reaches its expected verdict, 2 otherwise. Offline and deterministic.
+
+## v0.2 lab protocol commands
+
+These implement the frozen protocol in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md) for data you
+collect yourself in a lab. They are kept, tested, and use the same bounds-based statuses as v0.3
+(see METHODOLOGY §2.1).
+
+| Command | Purpose |
+|---|---|
+| `size --pilot PILOT.yaml` | derive the collection duration from 24 h pilot exports |
+| `export INPUT.xml OUTPUT` | convert Sysmon XML to pseudonymised JSON lines (`--key-file` or `RULEGATE_PSEUDO_KEY`) |
+| `lab-check` | compare the lab host records before the pilot |
+| `test-run` | the single evaluation on the sealed lab test part, appended to a hash-chained log |
+| `test-log` | list test runs and their status |
+| `ablate` | rule ablations on the lab dev part only; never gates |
+
+## Configuration keys
+
+Unknown keys under `gate` are an error. The defaults are those of the shipped `rulegate.yaml`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `gate.confidence` | 0.95 | one-sided confidence of every bound |
+| `gate.inconclusive_policy` | strict | exit code mapping for INCONCLUSIVE |
+| `gate.recall.min` | 0.85 | target recall, judged on the lower bound |
+| `gate.recall.unit` | cluster | `cluster` or `scenario`; cluster counts independent hosts or campaigns |
+| `gate.recall.split` | heldout | split used for recall outside `--dev` |
+| `gate.must_not_alert.max` | 0 | tolerated new alerts on labelled background events |
+| `gate.regression.max_lost` | 0 | tolerated lost scenarios |
+| `gate.fp.budget_per_10k` | 2.0 | benign alert budget per 10,000 eligible events |
+| `gate.fp.min_hosts` | 3 | hosts needed before a FP PASS |
+| `gate.fp.max_host_share` | 0.5 | largest share of events one host may contribute for a FP PASS |
+| `gate.fp.group_window_s` | 60 | window that groups bursts of alerts from one source |
+| `gate.fp.max_new_alerts` | 0 | tolerated new benign alerts in `compare` |
+| `datasets.max_download_mb` | 200 | per-file download limit |
+| `datasets.max_extract_mb` | 4096 | extraction limit per archive |

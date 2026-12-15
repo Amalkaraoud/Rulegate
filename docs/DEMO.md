@@ -1,3 +1,8 @@
+> **Version note.** This French walkthrough describes the v0.2 demonstration (3 OTRF
+> scenarios, `rulegate fetch` and `rulegate evaluate`), which matches the video and slides in
+> `presentation/`. For v0.3, run `rulegate demo` and see the [README](../README.md) and
+> [CLI.md](CLI.md).
+
 # Démonstration de RuleGate en cinq minutes
 
 RuleGate teste des règles Sigma comme du code. `evaluate` mesure le **rappel** sur des jeux

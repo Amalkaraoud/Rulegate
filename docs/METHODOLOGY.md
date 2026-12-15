@@ -1,0 +1,193 @@
+# RuleGate decision methodology (v0.3)
+
+Author: Amal Karaoud. This document defines what RuleGate measures and how it turns
+measurements into PASS, FAIL, INCONCLUSIVE or ERROR. It extends `METHOD.md` (v0.1 recall method)
+and `BENIGN_PROTOCOL.md` (benign collection protocol), which stay valid for what they cover.
+
+All numbers in tables were computed with exact formulas (SciPy `beta.ppf`, `chi2.ppf`), and the
+same formulas are implemented and unit-tested in `rulegate.stats`.
+
+## 1. Definitions
+
+| Term | Definition |
+|---|---|
+| Eligible event | An event of the rule's log source that passed validation: for the LSASS family, Sysmon channel, EventID 10, `TargetImage` ending in `\lsass.exe`, required base fields present, deduplicated on (`Computer`, `EventRecordID`) |
+| Scenario | One documented attack execution in one dataset file, with a source, a split (`dev` or `heldout`) and a cluster (environment/host) |
+| Expected event | An event matching the scenario's `expected` criteria, written from the dataset's documentation, never from the rule |
+| Detected scenario | At least one alert falls on an expected event |
+| Lost scenario | Detected by the baseline rule version, not detected by the candidate |
+| New scenario | Detected by the candidate, not by the baseline |
+| `must_not_alert` violation | An alert on an event matching the scenario's `must_not_alert` criteria (labeled background activity) |
+| Unexpected alert | An alert in an attack file on an event that is neither expected nor `must_not_alert`; reported, not scored |
+| False positive (benign corpus) | Any alert on an eligible event of a benign corpus |
+| FP rate | FP / eligible events, expressed per 10,000 eligible events |
+| Alerts per host-day | FP / (sum over hosts of observed days); the operational cost unit |
+| Alert group | Alerts on the same host with the same source image and access mask within 60 s; a proxy for analyst tickets |
+
+## 2. Verdict model
+
+Every check returns one of four values. The rule's verdict is the worst value over its checks, in
+the order ERROR > FAIL > INCONCLUSIVE > PASS.
+
+| Check | PASS | FAIL | INCONCLUSIVE | ERROR |
+|---|---|---|---|---|
+| Rule validity | parses, converts, every field known | | | parse/convert error, **unknown field**, empty query |
+| Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | baseline missing (new rule) or unusable | candidate cannot run |
+| `must_not_alert` | no new violation vs baseline | new violations > `must_not_alert.max` (default 0) | | |
+| Recall (absolute) | cluster lower bound ≥ `recall.min` | cluster upper bound < `recall.min` | otherwise, or no held-out scenario | no `public_attack` scenario at all (synthetic data never counts) |
+| FP rate | upper bound ≤ budget, data sufficient, `validated_benign`, no data-quality note | lower bound > budget | otherwise, data insufficient, or data-quality notes (truncated file, cross-asset duplicates, lab validity problems) | a pinned input is missing or altered |
+
+`must_not_alert` covers every scenario, synthetic ones included: labelled background activity is
+a fact about the file, not a statistical estimate, so even demonstration data may count against a
+rule. Recall and FP rates never use synthetic data.
+
+The exit code maps the overall verdict: 0 PASS, 1 FAIL, 3 INCONCLUSIVE (or 0/1 per the
+`inconclusive_policy`), 2 ERROR (usage or runtime error). An ERROR never becomes a PASS.
+
+`inconclusive_policy` (CI): `strict` (exit 3, the default), `fail` (exit 1), `warn` (exit 0; the
+verdict stays INCONCLUSIVE in every report, only the exit code changes). A team that has not yet
+collected validated benign data may choose `warn` for pull requests; that choice is visible in
+the configuration and in every report.
+
+### 2.1 The v0.2 commands (audit point 6)
+
+The v0.2 commands (`test-run`, `ablate`, the lab protocol) used point estimates: three alerts on
+15,000 events gave a rate of exactly 2.0 per 10k and a PASS. Since v0.3 they use the same bounds
+as the gate: PASS needs the Poisson upper bound within the budget, FAIL needs the lower bound
+above it, and anything between is `INCONCLUSIVE (bounds straddle the budget)`. Recall statuses
+use the Clopper-Pearson bounds the same way. Their exit code is the worst of the rule results
+(ERROR 2 > FAIL 1 > INCONCLUSIVE 3 > PASS 0); a missing recall is an ERROR, never a PASS.
+
+## 3. Why a differential gate first
+
+A change to a rule is a decision about **two versions**. The regression check compares them on the
+same frozen inputs. Its result is a fact, not an estimate: on these files, scenario S was detected
+before and is not detected now. It needs no sample size. The absolute recall and FP checks are
+estimates and carry uncertainty (§4, §5).
+
+## 4. Recall
+
+### 4.1 Estimate and bound
+
+Scenario recall is `k/n`. RuleGate reports the one-sided 95% Clopper-Pearson interval:
+`LB = Beta⁻¹(0.05; k, n-k+1)`, `UB = Beta⁻¹(0.95; k+1, n-k)`.
+
+| n scenarios | LB if all detected | LB if one missed |
+|---:|---:|---:|
+| 3 | 0.368 | 0.135 |
+| 7 | 0.652 | 0.479 |
+| 10 | 0.741 | 0.606 |
+| 15 | 0.819 | 0.721 |
+| 18 | 0.847 | 0.762 |
+| 19 | 0.854 | 0.774 |
+| 24 | 0.883 | 0.817 |
+| 30 | 0.905 | 0.851 |
+
+With zero misses, `LB ≥ 0.85` needs `n ≥ ln(0.05)/ln(0.85) = 18.4`, so **19 scenarios**. The v0.2
+README's "3/3 PASS" therefore supported only "recall is at least 0.37 with 95% confidence".
+
+### 4.2 Held-out discipline
+
+Scenarios are split by provenance before any rule change (`docs/research/DATASETS.md` §3). Only
+`dev` scenarios may be inspected while tuning. The held-out manifest is committed in its own commit,
+before the rule changes, so the history shows it was not written after the fact.
+
+### 4.3 Non-independent scenarios
+
+Scenarios recorded on the same host by the same operator are correlated (OTRF campaigns 01, 05,
+06 and 07 share host MKT01). RuleGate reports, next to `k/n`, the number of clusters `C` and a
+conservative cluster-level bound computed with `n_eff = C` and `k_eff = round(C·k/n)`. When
+`C < n`, the report says the scenario count overstates the evidence.
+
+The verdict uses the cluster bound by default (`gate.recall.unit: cluster`); `unit: scenario`
+is available for a team that documents why its scenarios are independent. With the 16 held-out
+scenarios of v0.3 in 9 clusters, 15 detected gives a scenario lower bound of 0.736 and a cluster
+lower bound of 0.571: INCONCLUSIVE against 0.85 either way. Reaching PASS needs about 19
+independent clusters with no miss.
+
+## 5. False positives
+
+### 5.1 Exact bounds
+
+With `A` alerts on `N` eligible events, RuleGate uses exact Poisson bounds on the count
+(`U(A) = χ²(0.95; 2A+2)/2`, `L(A) = χ²(0.05; 2A)/2`) divided by `N`:
+
+| A | U(A) | N needed for U(A)/N ≤ 2 per 10k | L(A) |
+|---:|---:|---:|---:|
+| 0 | 2.996 | 14,979 | 0 |
+| 1 | 4.744 | 23,720 | 0.051 |
+| 2 | 6.296 | 31,479 | 0.355 |
+| 3 | 7.754 | 38,769 | 0.818 |
+| 5 | 10.513 | 52,566 | 1.970 |
+
+### 5.2 The 15,000 threshold
+
+The v0.2 threshold `min_benign_events = 15000` is exactly the "rule of three" for a budget of
+2 per 10,000: with zero alerts, `N ≥ 3/0.0002 = 14,979` is the smallest N for which the upper bound
+meets the budget. In v0.3 the threshold is **derived**, not configured: `N_min(A) = U(A)/budget`.
+The audit's example (`A = 3`, `N = 15,000`) gives an observed rate of 2.0 per 10k but bounds
+[0.55, 5.17] per 10k: **INCONCLUSIVE**, where v0.2's point-estimate rule returned PASS.
+
+### 5.3 Hosts, time and bursts
+
+Benign events are not independent: one installer produced 2,379 LSASS accesses in minutes on one
+evtx-baseline host. RuleGate therefore:
+- refuses PASS when fewer than `min_hosts` (default 3) hosts contribute, or when one host holds
+  more than `max_host_share` (default 0.5) of eligible events;
+- computes an over-dispersion factor across hosts, `φ = max(1, X²/(H−1))` with
+  `X² = Σ_h (A_h − N_h·r)² / (N_h·r)`, `r = A/N`, and scales the exact bounds to `A/φ` alerts on
+  `N/φ` events (quasi-Poisson). With `A = 0`, `φ = 1`;
+- reports alerts per host-day and alert groups next to the per-10k rate, because analyst cost
+  follows tickets and days, not events.
+
+### 5.4 Data categories
+
+| Benign category | PASS possible | FAIL possible |
+|---|---|---|
+| `validated_benign` | Yes | Yes |
+| `presumed_benign` | No (best case INCONCLUSIVE) | Yes, labeled "on presumed-benign data", with the alerts listed for review |
+| `background` inside attack files | No rate; only `must_not_alert` checks | via `must_not_alert` |
+
+Corpora are never pooled to reach `N_min`; each corpus gets its own line in the report.
+
+### 5.5 What the public data supports today (measured)
+
+On NextronSystems evtx-baseline (presumed benign, 7 hosts, 7,637 eligible events, about 46
+host-hours), the v0.2 gating rule raises 6,435 alerts. Lower bound ≫ 2 per 10k: FAIL on
+presumed-benign data. Even a rule with zero alerts would get at best INCONCLUSIVE, because
+`N < 14,979` and one host holds 62% of the events. Turning that into PASS needs the lab
+collection described in `BENIGN_PROTOCOL.md`.
+
+## 6. Metrics kept separate
+
+Reports show these side by side and never merge them into a single score: scenario recall and
+its bounds, per-scenario detection, lost/new scenarios, `must_not_alert` violations, unexpected
+alerts, FP count and rate with bounds, alerts per host-day, alert groups, host and process
+concentration, corpus quality (parse errors, duplicates, time span, hosts), and the data category
+of each input. Precision and F1 are not reported: they depend on the attack-to-benign ratio of
+the test set, which is arbitrary here.
+
+## 7. Multiple rules
+
+Each rule is decided at a one-sided 95% level. With many rules evaluated at once, some
+INCONCLUSIVE or FAIL results will happen by chance; the report counts how many rules were
+evaluated so a reader can judge this. No correction is applied in v0.3 (listed in LIMITATIONS).
+
+## 8. Reproducibility
+
+Every input is pinned (commit, URL, SHA-256), parsing is deterministic, no random sampling is used,
+and the JSON report records the RuleGate version, the configuration hash, the input hashes and the
+rule hashes. Re-running the same command on the same inputs gives a byte-identical JSON report
+except for `generated_at` and the run duration; when `SOURCE_DATE_EPOCH` is set, `generated_at`
+is fixed, the duration is left out and the whole report is byte-identical. Verified: `rulegate demo` produces identical reports (all formats) on
+Python 3.11 and 3.13.
+
+## 9. The single held-out judgement of the v0.3 rule revision
+
+The revision of `rules/rulegate/lsass_suspicious_access.yml` was designed with `--dev` only (dev
+scenarios and benign dev assets), then judged once with `compare` against the v0.2 version on the
+held-out scenarios and the benign test assets. The result is recorded unchanged in
+`docs/evaluation/2026-12-15-lsass-revision/` and summarised in `docs/EVALUATION.md`. Caveat: while
+labelling the held-out manifests, the author saw the v0.2 rule's aggregate result (21 of 22
+scenarios) and its WmiPrvSE alerts on held-out data; the revision filters WmiPrvSE, a decision also
+supported by the dev data (two WmiPrvSE alerts on benign dev assets).
