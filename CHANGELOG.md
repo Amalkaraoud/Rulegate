@@ -58,6 +58,8 @@ All notable changes are listed here. Dates are in UTC.
   Lucene and ES|QL, and a parity test that joins the engine's alerts with a SIEM's exports on
   (Computer, EventRecordID). Measured: if the exclusion list is compared case-sensitively, the
   v0.3 revision brings no reduction (dev 120, test 6,315). No real SIEM has been validated.
+- docs/research/SYSMON_EID1_STUDY.md and `tools/event_inventory.py`: an EID 1 gate is postponed.
+  The public data gives labelled EID 1 evidence in 5 held-out clusters; recall PASS needs 19.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 
