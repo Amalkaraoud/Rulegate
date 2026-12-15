@@ -47,4 +47,12 @@ def test_benchmark_refuses_bad_arguments(capsys):
 
 
 def test_peak_memory_is_readable_here():
-    assert benchmark.peak_rss_mb() is None or benchmark.peak_rss_mb() > 0
+    # Windows reads GetProcessMemoryInfo, Linux and macOS getrusage: a figure on all three (0.4: None was accepted)
+    peak = benchmark.peak_rss_mb()
+    assert peak is not None and 1 < peak < 100_000
+
+
+def test_maxrss_units_by_system():
+    assert benchmark.maxrss_to_mb(2048, "linux") == 2.0  # kilobytes
+    assert benchmark.maxrss_to_mb(2 * 1024 * 1024, "darwin") == 2.0  # bytes
+    assert benchmark.maxrss_to_mb(2048, "freebsd") == 2.0

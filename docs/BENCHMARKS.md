@@ -13,7 +13,7 @@ RuleGate process. These are single runs, so treat differences under about 10 % a
 | `rulegate evaluate` (22 scenarios, 7,401 benign test events) | 15.5 s | 1.6 GB | 1 (benign rate FAIL) |
 | `rulegate compare` baseline vs candidate, full data | 15.1 s | 1.6 GB | 0 |
 | `rulegate datasets prepare` (7 benign archives, 621 MB) | 129 s | 33 MB | 0 |
-| Test suite (`pytest`, 466 tests in 0.4.0, without coverage) | about 44 s | | 0 |
+| Test suite (`pytest`, 467 tests in 0.4.0, without coverage) | about 44 s | | 0 |
 | Mutation check (44 mutants in 0.4.0) | about 140 s | | 0 |
 
 Where the time goes: in `evaluate` and `compare`, loading the seven OTRF compound campaigns

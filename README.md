@@ -195,7 +195,7 @@ scenarios from 9 clusters cannot establish recall at 0.85. Details and the exact
 ## Quality checks
 
 Run locally on 2026-12-15 for 0.4.0 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
-`pytest` (466 tests; 97.1 % line and 92.3 % branch coverage with the public data downloaded;
+`pytest` (467 tests; 97.1 % line and 92.3 % branch coverage with the public data downloaded;
 the CI gate requires 95 % combined line and branch coverage without it, 95.8 % measured on a copy
 without the data or the Git history) on
 Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 44 targeted mutants in

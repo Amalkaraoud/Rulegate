@@ -46,35 +46,50 @@ def events(n: int) -> Iterator[dict[str, Any]]:
 
 def peak_rss_mb() -> float | None:
     """Peak resident set size of this process in MB, or None where it cannot be read."""
-    try:
-        import resource
-    except ImportError:  # Windows
+    if sys.platform == "win32":
         return _windows_peak_mb()
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024  # bytes on macOS, KB elsewhere
+    else:
+        import resource
+
+        return maxrss_to_mb(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, sys.platform)
 
 
-def _windows_peak_mb() -> float | None:
-    try:
-        import ctypes
-        from ctypes import wintypes
+def maxrss_to_mb(maxrss: int, system: str) -> float:
+    """`ru_maxrss` in MB: macOS reports bytes, Linux and the BSDs kilobytes."""
+    return maxrss / (1024 * 1024) if system == "darwin" else maxrss / 1024
 
-        class Counters(ctypes.Structure):
-            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
-                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
-                        ("PeakPagefileUsage", ctypes.c_size_t)]
-        counters = Counters()
-        counters.cb = ctypes.sizeof(Counters)
-        windll = ctypes.WinDLL("psapi")  # type: ignore[attr-defined,unused-ignore]
-        process = ctypes.WinDLL("kernel32").GetCurrentProcess()  # type: ignore[attr-defined,unused-ignore]
-        if not windll.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb):
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _MemoryCounters(ctypes.Structure):
+        """PROCESS_MEMORY_COUNTERS (psapi.h)."""
+
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t)]
+
+    def _windows_peak_mb() -> float | None:
+        """Peak working set of this process (GetProcessMemoryInfo), the Windows peak RSS."""
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        except OSError:
             return None
-        return float(counters.PeakWorkingSetSize) / (1024 * 1024)
-    except (OSError, AttributeError):
-        return None
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.GetCurrentProcess.argtypes = []
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MemoryCounters), wintypes.DWORD]
+        counters = _MemoryCounters()
+        counters.cb = ctypes.sizeof(_MemoryCounters)
+        if not psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            return None
+        peak: int = counters.PeakWorkingSetSize
+        return peak / (1024 * 1024)
 
 
 def measure(n: int, repeat: int) -> dict[str, Any]:

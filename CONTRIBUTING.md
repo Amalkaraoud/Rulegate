@@ -18,6 +18,7 @@ With uv: `uv sync --all-extras`. On Windows, use `.venv\Scripts\python.exe`.
 ```bash
 ruff check src tests tools
 mypy
+mypy --platform win32 && mypy --platform darwin   # code that differs by OS
 pytest --cov=rulegate --cov-branch --cov-fail-under=95
 python tools/mutation_check.py      # about 20 s; every mutant must be killed
 rulegate demo --out /tmp/rulegate-demo

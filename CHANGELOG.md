@@ -65,6 +65,11 @@ All notable changes are listed here. Dates are in UTC.
 
 - `tools/benign_breakdown.py` outside a Git work tree printed a traceback; it now reports the
   error and exits 2.
+- `tools/benchmark.py` did not pass `mypy --strict` for Windows (`resource.getrusage` does not
+  exist there) and called the Windows memory functions without argument or return types, so a
+  64-bit process handle could be truncated. `peak_rss_mb()` now branches explicitly on `sys.platform`: the peak working set
+  from `GetProcessMemoryInfo` on Windows, `getrusage` elsewhere. The CI runs mypy for Windows and
+  macOS as well as Linux.
 
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 
