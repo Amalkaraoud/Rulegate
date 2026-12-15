@@ -1,0 +1,74 @@
+# Composite action: gate the Sigma rules changed by a pull request.
+# Usage (pin to a full commit SHA of this repository):
+#   - uses: Amalkaraoud/Rulegate@<commit-sha>
+#     with:
+#       base-ref: origin/${{ github.base_ref }}
+name: RuleGate
+description: Regression gate for Sigma rule changes (lost detections, false-positive cost, honest INCONCLUSIVE)
+author: Amal Karaoud
+
+inputs:
+  base-ref:
+    description: Git revision to compare against (the pull request's base), e.g. origin/main
+    required: true
+  config:
+    description: RuleGate configuration file
+    default: rulegate.yaml
+  rules-dir:
+    description: Folder of gated rules (default rules.gating in the configuration)
+    default: ""
+  inconclusive-policy:
+    description: "INCONCLUSIVE exits 3 (strict), 1 (fail) or 0 (warn)"
+    default: strict
+  report-dir:
+    description: Folder for the reports (Markdown, JSON, HTML, SARIF)
+    default: rulegate-reports
+  python-version:
+    description: Python version used to run RuleGate
+    default: "3.12"
+
+outputs:
+  exit-code:
+    description: "0 PASS, 1 FAIL, 2 ERROR, 3 INCONCLUSIVE"
+    value: ${{ steps.gate.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install RuleGate from this action (hash-checked dependencies)
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        python -m venv "$RUNNER_TEMP/rulegate-venv"
+        "$RUNNER_TEMP/rulegate-venv/bin/python" -m pip install --require-hashes -r "$ACTION_PATH/requirements/runtime.txt"
+        "$RUNNER_TEMP/rulegate-venv/bin/python" -m pip install --no-deps "$ACTION_PATH"
+    - name: Fetch and verify the pinned datasets
+      shell: bash
+      env:
+        RULEGATE_CONFIG: ${{ inputs.config }}
+      run: |
+        "$RUNNER_TEMP/rulegate-venv/bin/rulegate" --config "$RULEGATE_CONFIG" datasets fetch
+        "$RUNNER_TEMP/rulegate-venv/bin/rulegate" --config "$RULEGATE_CONFIG" datasets prepare --split test --delete-archives
+    - name: Gate the changed rules
+      id: gate
+      shell: bash
+      env:
+        RULEGATE_CONFIG: ${{ inputs.config }}
+        BASE_REF: ${{ inputs.base-ref }}
+        RULES_DIR: ${{ inputs.rules-dir }}
+        POLICY: ${{ inputs.inconclusive-policy }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+      run: |
+        args=(--config "$RULEGATE_CONFIG" ci --base-ref "$BASE_REF" --inconclusive-policy "$POLICY"
+              --report-dir "$REPORT_DIR" --github-summary)
+        if [ -n "$RULES_DIR" ]; then args+=(--rules-dir "$RULES_DIR"); fi
+        set +e
+        "$RUNNER_TEMP/rulegate-venv/bin/rulegate" "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        exit "$code"
