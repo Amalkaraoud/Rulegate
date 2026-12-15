@@ -488,13 +488,20 @@ def cmd_test_run(args: argparse.Namespace) -> int:
         print(f"wrote {md} and {js}")
     print(render_markdown(ev))
     print(f"test run {completed['run_id']} recorded as final in {log_path}")
+    print(f"commit {log_path} now: only committed records are protected against removal", file=sys.stderr)
     return int(completed["exit_code"])
 
 
 def cmd_test_log(args: argparse.Namespace) -> int:
-    from .testrun import TestRunLogError, render_log, runs
+    from .testrun import TestRunLogError, log_anchor, render_log, runs
     try:
-        print(render_log(runs(_log_path(_load_cfg(args.config), args.log))))
+        path = _log_path(_load_cfg(args.config), args.log)
+        state, _ = log_anchor(path)
+        print(render_log(runs(path)))
+        where = {"tracked": "tracked in Git", "untracked": "not tracked in Git"}.get(
+            state, "outside any Git repository")
+        print(f"\nLog {path}: {where}" + ("" if state == "tracked" else
+              " (records can be removed without trace: commit the log after each run)"))
     except TestRunLogError as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return EXIT_ERROR

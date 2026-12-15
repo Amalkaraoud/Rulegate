@@ -109,6 +109,14 @@ MUTANTS = (
            ("tests/test_export.py",)),
     Mutant("shape check of the pseudonymised output skipped", "src/rulegate/export.py",
            "            if residual:\n", "            if residual and False:\n", ("tests/test_export.py",)),
+    Mutant("retry of a run whose final record was removed (v0.3.0)", "src/rulegate/testrun.py",
+           "        _check_retry_anchored(previous, retry_of, anchor)\n", "", ("tests/test_testrun.py",)),
+    Mutant("committed log records may be removed", "src/rulegate/testrun.py",
+           '    if not current.replace(b"\\r\\n", b"\\n").startswith(',
+           '    if False and not current.replace(b"\\r\\n", b"\\n").startswith(', ("tests/test_testrun.py",)),
+    Mutant("no lock between concurrent test runs (v0.3.0)", "src/rulegate/testrun.py",
+           "        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)",
+           "        fd = os.open(lock, os.O_CREAT | os.O_WRONLY, 0o644)", ("tests/test_testrun.py",)),
 )
 
 

@@ -63,6 +63,11 @@ def make_cfg(tmp_path, repo, matches=8, n=15_000, corpus_id="t"):
     return config(manifest, gating, reference)
 
 
+def commit_log(root, message="log"):
+    git(root, "add", "reports")
+    git(root, "commit", "-q", "-m", message)
+
+
 def head(root):
     return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
@@ -173,14 +178,18 @@ def test_killed_process_leaves_an_interrupted_run(tmp_path, repo, monkeypatch):
 
 
 def test_retry_after_interruption_with_same_rules_is_allowed_and_linked(tmp_path, repo):
-    cfg, log = make_cfg(tmp_path, repo), tmp_path / "log.jsonl"
+    # v0.3.1: a retry needs the interrupted run committed in Git (see test_removed_final_record_*).
+    root = repo[0]
+    cfg, log = make_cfg(tmp_path, repo), root / "reports" / "log.jsonl"
     with pytest.raises(KeyboardInterrupt):
         run_test_evaluation(cfg, log, evaluate_fn=lambda c: (_ for _ in ()).throw(KeyboardInterrupt()))
+    commit_log(root)
     _completed, ev = run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
     first, second = runs(log)
     assert (first["status"], second["status"]) == (ABORTED, FINAL)
     assert second["started"]["retry_of"] == [first["run_id"]]
     assert ev["test_run"]["retry_of"] == [first["run_id"]]
+    assert ev["test_run"]["log_anchor"] == second["started"]["log_anchor"] == "tracked"
 
 
 def test_retry_after_interruption_with_changed_rule_is_refused(tmp_path, repo):
@@ -272,6 +281,113 @@ def test_partial_last_line_blocks_new_runs(tmp_path, repo):
         run_test_evaluation(make_cfg(tmp_path, repo), log, evaluate_fn=fp_only_evaluate)
 
 
+# --- anchoring to Git (v0.3.1) -------------------------------------------------------------------------
+# v0.3.0: removing the last record kept the hash chain valid, so a final run read as interrupted
+# and a retry on the spent corpus gave a second final verdict.
+
+def test_removed_final_record_cannot_be_retried_without_a_commit(tmp_path, repo):
+    cfg, log = make_cfg(tmp_path, repo), tmp_path / "log.jsonl"
+    run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join(lines[:-1]))                      # drop `completed`: chain still valid
+    assert [r["status"] for r in runs(log)] == [INTERRUPTED]
+    with pytest.raises(TestRunError, match=r"before a retry, commit the log .*outside Git"):
+        run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    assert [r["status"] for r in runs(log)] == [INTERRUPTED]   # refused before any record
+
+
+def test_removed_committed_record_is_detected(tmp_path, repo):
+    root = repo[0]
+    cfg, log = make_cfg(tmp_path, repo), root / "reports" / "log.jsonl"
+    run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    commit_log(root)
+    assert testrun.log_anchor(log)[0] == "tracked"
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join(lines[:-1]))
+    with pytest.raises(TestRunLogError, match="committed at HEAD were removed or changed"):
+        run_test_evaluation(make_cfg(tmp_path, repo, corpus_id="period2", n=15_003), log,
+                            evaluate_fn=fp_only_evaluate)
+    with pytest.raises(TestRunLogError, match="committed at HEAD"):
+        testrun.log_anchor(log)
+
+
+def test_new_records_after_the_committed_ones_and_crlf_are_accepted(tmp_path, repo):
+    root = repo[0]
+    log = root / "reports" / "log.jsonl"
+    run_test_evaluation(make_cfg(tmp_path, repo), log, evaluate_fn=fp_only_evaluate)
+    commit_log(root)
+    run_test_evaluation(make_cfg(tmp_path, repo, corpus_id="period2", n=15_003), log, evaluate_fn=fp_only_evaluate)
+    state, committed = testrun.log_anchor(log)
+    assert state == "tracked" and len(committed.splitlines()) == 2 and len(runs(log)) == 2
+    log.write_bytes(log.read_bytes().replace(b"\n", b"\r\n"))   # checkout with core.autocrlf=true
+    assert testrun.log_anchor(log)[0] == "tracked"
+
+
+def test_anchor_states(tmp_path, repo):
+    root = repo[0]
+    assert testrun.log_anchor(tmp_path / "nowhere" / "log.jsonl") == ("outside Git", b"")
+    assert testrun.log_anchor(root / "reports" / "log.jsonl") == ("untracked", b"")
+    empty = tmp_path / "empty"
+    subprocess.run(["git", "init", "-q", str(empty)], check=True)
+    assert testrun.log_anchor(empty / "log.jsonl") == ("untracked", b"")
+
+
+def test_retry_with_another_rulegate_version_is_refused(tmp_path, repo, monkeypatch):
+    root = repo[0]
+    cfg, log = make_cfg(tmp_path, repo), root / "reports" / "log.jsonl"
+    with pytest.raises(KeyboardInterrupt):
+        run_test_evaluation(cfg, log, evaluate_fn=lambda c: (_ for _ in ()).throw(KeyboardInterrupt()))
+    commit_log(root)
+    monkeypatch.setattr(testrun, "__version__", "9.9.9")
+    with pytest.raises(TestRunError, match="RuleGate version; it is spent"):
+        run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+
+
+# --- concurrent runs (v0.3.1) ---------------------------------------------------------------------------
+# v0.3.0: two runs started together both passed the seal and both gave a final verdict.
+
+def test_a_concurrent_run_on_the_same_log_is_refused(tmp_path, repo):
+    import threading
+    cfg, log = make_cfg(tmp_path, repo), tmp_path / "log.jsonl"
+    inside, release, errors = threading.Event(), threading.Event(), []
+
+    def slow(c):
+        inside.set()
+        assert release.wait(timeout=30)
+        return fp_only_evaluate(c)
+
+    def first():
+        try:
+            run_test_evaluation(cfg, log, evaluate_fn=slow)
+        except Exception as exc:  # pragma: no cover - reported by the assertion below
+            errors.append(exc)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    try:
+        assert inside.wait(timeout=30)
+        with pytest.raises(TestRunError, match=r"another test run holds log\.jsonl\.lock"):
+            run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    finally:
+        release.set()
+        thread.join()
+    assert errors == [] and [r["status"] for r in runs(log)] == [FINAL]
+    assert not (tmp_path / "log.jsonl.lock").exists()
+
+
+def test_a_lock_left_by_a_killed_run_blocks_until_removed(tmp_path, repo):
+    cfg, log = make_cfg(tmp_path, repo), tmp_path / "log.jsonl"
+    lock = tmp_path / "log.jsonl.lock"
+    lock.write_text("pid 1\n", encoding="utf-8")
+    with pytest.raises(TestRunError, match="delete the lock file"):
+        run_test_evaluation(cfg, log, evaluate_fn=fp_only_evaluate)
+    assert not log.exists() and lock.exists()                  # never removed automatically
+    lock.unlink()
+    with pytest.raises(KeyboardInterrupt):
+        run_test_evaluation(cfg, log, evaluate_fn=lambda c: (_ for _ in ()).throw(KeyboardInterrupt()))
+    assert not lock.exists()                                   # released after an aborted run too
+
+
 # --- CLI ---------------------------------------------------------------------------------------------------
 
 def test_cli_results_only_after_the_completed_record(tmp_path, repo, monkeypatch, capsys):
@@ -285,7 +401,8 @@ def test_cli_results_only_after_the_completed_record(tmp_path, repo, monkeypatch
     assert "recorded as final" in out and "Single test run" in out
     assert "final verdict" in report.read_text(encoding="utf-8")
     assert main(["--config", str(cfg_file), "test-log", "--log", str(log)]) == 0
-    assert FINAL in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert FINAL in out and "outside any Git repository" in out and "commit the log after each run" in out
     # A second attempt is refused with exit code 2 and no new record.
     assert main(["--config", str(cfg_file), "test-run", "--log", str(log)]) == 2
     assert "spent" in capsys.readouterr().err

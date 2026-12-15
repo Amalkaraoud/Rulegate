@@ -1,2 +1,4 @@
 # Pinned by SHA-256 (lab/README.md): never convert line endings
 lab/sysmon/*.xml -text
+# Test-run log (hash chain over exact bytes, prefix check against HEAD): keep LF
+reports/*.jsonl -text
