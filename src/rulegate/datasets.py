@@ -9,7 +9,7 @@ import json
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -130,6 +130,32 @@ def load_manifest(path: str | Path) -> list[Scenario]:
             manifest=Path(path).as_posix(),
         ))
     return scenarios
+
+
+def check_disjoint_splits(items: Iterable[tuple[str, str, str]], what: str) -> None:
+    """Refuse a key (file SHA-256, cluster, host) found in more than one split.
+
+    ``items`` are (key, split, label). A shared key means the tuning part saw data
+    of the part that supports the verdict (leakage), so the verdict would be optimistic.
+    """
+    splits: dict[str, set[str]] = {}
+    labels: dict[str, list[str]] = {}
+    for key, split, label in items:
+        splits.setdefault(key, set()).add(split)
+        labels.setdefault(key, []).append(label)
+    shared = sorted(k for k, v in splits.items() if len(v) > 1)
+    if shared:
+        listed = "; ".join(f"{k} ({', '.join(sorted(labels[k]))})" for k in shared[:5])
+        more = f" and {len(shared) - 5} more" if len(shared) > 5 else ""
+        raise DatasetError(f"{what} found in more than one split (leakage between tuning and verdict data): "
+                           f"{listed}{more}")
+
+
+def check_scenario_splits(scenarios: Iterable[Scenario]) -> None:
+    """Dev and held-out scenarios share no file (SHA-256) and no cluster."""
+    items = list(scenarios)
+    check_disjoint_splits(((f"sha256 {s.sha256[:12]}", s.split, s.id) for s in items), "attack data file")
+    check_disjoint_splits(((f"cluster {s.cluster}", s.split, s.id) for s in items), "attack cluster")
 
 
 def sha256_file(path: Path) -> str:

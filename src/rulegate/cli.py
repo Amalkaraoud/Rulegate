@@ -33,13 +33,16 @@ class UsageError(Exception):
 # --- helpers ---------------------------------------------------------------------------
 
 def _load_cfg(path: str) -> dict[str, Any]:
-    from .evaluate import load_config
+    from .evaluate import config_problems, load_config
     p = Path(path)
     if not p.is_file():
         raise UsageError(f"configuration file {p} not found (pass --config)")
     cfg = load_config(p)
     if not isinstance(cfg, dict):
         raise UsageError(f"{p} is not a YAML mapping")
+    problems = config_problems(cfg)
+    if problems:
+        raise UsageError(f"{p}: {'; '.join(problems)} (a misspelt setting would be ignored)")
     return cfg
 
 

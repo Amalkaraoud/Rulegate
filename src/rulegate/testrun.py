@@ -59,6 +59,7 @@ from . import __version__
 from .benign import BenignDataset, Denominator, Validity, load_benign_manifest
 from .datasets import load_manifest, sha256_file
 from .evaluate import evaluate
+from .evaluate import rule_files as evaluate_rule_files
 
 GENESIS = "0" * 64
 FINAL, ABORTED, INTERRUPTED = "final", "aborted (no verdict)", "interrupted (no verdict)"
@@ -122,8 +123,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def rule_files(cfg: dict[str, Any]) -> list[tuple[Path, str]]:
-    files = [(p, "gating") for p in sorted(Path(cfg["rules"]["gating"]).glob("*.yml"))]
-    return files + [(p, "reference") for p in sorted(Path(cfg["rules"]["reference"]).glob("*.yml"))]
+    return evaluate_rule_files(cfg)
 
 
 def rule_provenance(cfg: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:

@@ -117,6 +117,11 @@ MUTANTS = (
     Mutant("no lock between concurrent test runs (v0.3.0)", "src/rulegate/testrun.py",
            "        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)",
            "        fd = os.open(lock, os.O_CREAT | os.O_WRONLY, 0o644)", ("tests/test_testrun.py",)),
+    Mutant("tuning and verdict data may share a file or cluster (v0.3.0)", "src/rulegate/datasets.py",
+           "    shared = sorted(k for k, v in splits.items() if len(v) > 1)",
+           "    shared: list[str] = []", ("tests/test_split_leakage.py",)),
+    Mutant("evaluate ignores .yaml rule files (v0.3.0)", "src/rulegate/evaluate.py",
+           'RULE_PATTERNS = ("*.yml", "*.yaml")', 'RULE_PATTERNS = ("*.yml",)', ("tests/test_split_leakage.py",)),
 )
 
 

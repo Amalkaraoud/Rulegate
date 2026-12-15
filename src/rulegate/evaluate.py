@@ -8,7 +8,7 @@ from typing import Any
 
 from . import __version__
 from .benign import Corpus, load_corpus
-from .datasets import Scenario, cached_path, iter_events, load_manifest
+from .datasets import Scenario, cached_path, check_scenario_splits, iter_events, load_manifest
 from .engine import convert_rule, load_events, load_rule, run_rule
 from .metrics import concentration, fp_status, recall, score_scenario
 from .safeio import load_yaml_file
@@ -21,17 +21,49 @@ def load_config(path: str | Path) -> dict[str, Any]:
     return data
 
 
+# Known configuration keys: a misspelt key would be ignored silently (for example a
+# misspelt benign section measures no FP), so the CLI refuses unknown keys.
+CONFIG_KEYS: dict[str, set[str] | None] = {
+    "thresholds": None, "rules": {"gating", "reference"}, "manifests": None, "cache_dir": None,
+    "datasets": None, "gate": None, "testrun": {"log"}, "sizing": None, "fields": None,
+    "benign": {"public_manifests", "public_cache_dir", "jsonl_manifests", "manifests", "denominator", "validity"},
+}
+
+
+def config_problems(cfg: dict[str, Any]) -> list[str]:
+    """Unknown top-level keys, and unknown keys of the sections listed in CONFIG_KEYS
+    (``gate`` is checked by gate_settings)."""
+    problems = [f"unknown setting {k!r}" for k in cfg if k not in CONFIG_KEYS]
+    for section, known in CONFIG_KEYS.items():
+        value = cfg.get(section)
+        if known is not None and isinstance(value, dict):
+            problems += [f"unknown setting {section}.{k}" for k in value if k not in known]
+    return problems
+
+
 def attack_scenarios(cfg: dict[str, Any]) -> list[Scenario]:
     """Scenarios of every attack manifest; load_manifest refuses benign_lab entries."""
-    return [s for m in cfg["manifests"] for s in load_manifest(m)]
+    scenarios = [s for m in cfg["manifests"] for s in load_manifest(m)]
+    check_scenario_splits(scenarios)
+    return scenarios
+
+
+RULE_PATTERNS = ("*.yml", "*.yaml")  # the gate (cli._gating_rules) reads both
+
+
+def rule_files(cfg: dict[str, Any]) -> list[tuple[Path, str]]:
+    """Gating then reference rule files (.yml and .yaml), each folder sorted by name."""
+    out: list[tuple[Path, str]] = []
+    for role in ("gating", "reference"):
+        folder = Path(cfg["rules"][role])
+        out += [(p, role) for p in sorted({p for pattern in RULE_PATTERNS for p in folder.glob(pattern)})]
+    return out
 
 
 def prepare_rules(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     """Load and convert gating then reference rules; conversion errors are recorded."""
-    files = [(p, "gating") for p in sorted(Path(cfg["rules"]["gating"]).glob("*.yml"))]
-    files += [(p, "reference") for p in sorted(Path(cfg["rules"]["reference"]).glob("*.yml"))]
     rules = []
-    for path, role in files:
+    for path, role in rule_files(cfg):
         entry: dict[str, Any] = {"file": path.as_posix(), "role": role, "error": None,
                                  "by_source": {}, "_scored": {}}
         try:

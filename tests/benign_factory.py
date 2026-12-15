@@ -52,7 +52,10 @@ def benign_events(n: int, matches: int = 0, match_access: str = "0x1010", match_
 
 
 def write_corpus(tmp_path: Path, datasets: list[dict]) -> Path:
-    """datasets: dicts with id, split, events and optional window/discarded/host."""
+    """datasets: dicts with id, split, events and optional window/discarded/host.
+
+    The default host is one per split: the protocol splits by host, and v0.3.1 refuses a
+    host declared in both parts (the earlier default "mixed" sat in both)."""
     data_dir = tmp_path / "benign_data"
     data_dir.mkdir(exist_ok=True)
     entries = []
@@ -60,7 +63,7 @@ def write_corpus(tmp_path: Path, datasets: list[dict]) -> Path:
         f = data_dir / f"{ds['id']}.jsonl"
         f.write_text("".join(json.dumps(e) + "\n" for e in ds["events"]), encoding="utf-8")
         entry = {"id": ds["id"], "file": f.name, "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
-                 "source_type": "benign_lab", "split": ds["split"], "host": ds.get("host", "mixed"),
+                 "source_type": "benign_lab", "split": ds["split"], "host": ds.get("host", f"mixed-{ds['split']}"),
                  "discarded": ds.get("discarded", False)}
         window = ds.get("window", WINDOW)
         if window is not None:

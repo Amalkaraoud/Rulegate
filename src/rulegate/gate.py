@@ -35,13 +35,14 @@ from . import __version__
 from .benign import Denominator, event_time, lower_keys
 from .corpora import (
     BenignCorpus,
+    check_benign_splits,
     host_key,
     load_jsonl_corpus,
     load_public_corpus,
     load_public_manifest,
     short_host,
 )
-from .datasets import DatasetError, Scenario, cached_path, iter_events, load_manifest
+from .datasets import DatasetError, Scenario, cached_path, check_scenario_splits, iter_events, load_manifest
 from .engine import EVENT_KEY, SYSMON_CHANNEL, load_events, make_backend, run_rule
 from .evtxio import ReadReport
 from .fields import FieldReport, check_rule_fields
@@ -426,6 +427,7 @@ def fp_check(alerts: int, per_host_alerts: dict[str, int], corpus: BenignCorpus,
 def load_benign_corpora(cfg: dict[str, Any], split: str = "test") -> list[BenignCorpus]:
     """Public corpora listed under ``benign.public_manifests`` and the lab corpus, if any."""
     benign_cfg = cfg.get("benign") or {}
+    check_benign_splits(cfg)
     denom = Denominator.from_config(cfg)
     cache = benign_cfg.get("public_cache_dir") or str(Path(cfg.get("cache_dir", "data/cache")) / "public")
     corpora = [load_public_corpus(load_public_manifest(m), cache, denom, split)
@@ -594,6 +596,7 @@ def all_scenarios(cfg: dict[str, Any]) -> list[Scenario]:
     dup = [i for i, c in ids.items() if c > 1]
     if dup:
         raise DatasetError("scenario id(s) used in more than one manifest: " + ", ".join(sorted(dup)))
+    check_scenario_splits(scenarios)
     return scenarios
 
 
