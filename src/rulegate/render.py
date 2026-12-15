@@ -21,6 +21,7 @@ _CHECK_TITLES = {
     "validity": "Rule validity (syntax, log source, field names)",
     "baseline_validity": "Baseline version validity",
     "regression": "Regression: scenarios lost or gained",
+    "silence": "Detection on applicable labelled scenarios",
     "must_not_alert": "Alerts on labelled background activity",
     "must_not_alert_regression": "New alerts on labelled background activity",
     "recall": "Scenario recall (exact one-sided bound)",
@@ -73,7 +74,9 @@ def _detail(c: dict[str, Any]) -> str:
         new = ", ".join(x["id"] for x in c["new"]) or "none"
         return f"lost: {lost}; new: {new}"
     if name in ("must_not_alert", "must_not_alert_regression"):
-        return f"{c['count']} (max {c['max']})"
+        return f"{c['count']} (max {c['max']}) on {c.get('labelled_events', 'n/a')} labelled background events"
+    if name == "silence" and "applicable" in c:
+        return f"detected {c['detected']} of {c['applicable']} applicable labelled scenarios"
     if name == "fp_increase" and "new_alerts" in c:
         return (f"{c['new_alerts']} new, {c['removed_alerts']} removed on {c['corpus']}; "
                 f"{_f(c['new_alerts_per_host_day'], 1)} new alerts per host-day; {c['new_alert_groups']} new groups")

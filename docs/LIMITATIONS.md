@@ -39,10 +39,15 @@
   the full public data takes about 15 s and peaks at about 1.6 GB of memory (measured, see
   BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. Very large corpora
   would need on-disk tables or streaming queries.
-- **New rules are judged relative to nothing by default.** With `gate.new_rule: differential`
-  (the default, unchanged from v0.3.0) a rule with no baseline goes through the differential
-  checks against an empty baseline: a new rule that alerts on nothing passes them. Set
-  `gate.new_rule: absolute` to make recall and false-positive bounds gate new rules.
+- **New rules need real evidence to pass.** Since 0.4 a rule with no baseline is judged on its
+  own absolute checks (`gate.new_rule: absolute`). On the public data shipped today no new rule
+  can reach PASS: the benign corpus is `presumed_benign` and the held-out recall needs at least
+  19 independent clusters at `recall.min: 0.85`. New rules are therefore INCONCLUSIVE (strict:
+  exit 3) until validated benign data and more held-out clusters exist. That is the intended
+  outcome, not a defect. `gate.new_rule: differential` restores the 0.3 behaviour, under which a
+  silent new rule passes.
+- **"Silent" means silent on every applicable scenario.** A rule that misses some labelled
+  scenarios is judged by the recall bounds, not by the silence check (METHODOLOGY 2.1).
 - **Event identity is per run.** Alerts are de-duplicated by the row number each input event gets
   when loaded, so overlapping `condition` items count an event once. Two identical events in the
   input stay two events; de-duplication of repeated records (same host and `EventRecordID`) is

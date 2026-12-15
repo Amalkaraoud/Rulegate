@@ -150,7 +150,7 @@ def _loaded(ident, split="heldout", cluster=None, source_type="public_attack"):
 
 def _recall(detected, settings=None, **kwargs):
     loaded = {i: _loaded(i, **kwargs.get(i, {})) for i in detected}
-    rows = [{"id": i, "detected": d} for i, d in detected.items()]
+    rows = [{"id": i, "detected": d, "expected_events": 1} for i, d in detected.items()]
     return recall_check(rows, loaded, settings or gate_settings({}))
 
 
@@ -169,7 +169,7 @@ def test_recall_check_verdicts():
     dev_only = _recall({"a": True}, a={"split": "dev"})
     assert dev_only["verdict"] == "INCONCLUSIVE" and "tuning data" in dev_only["reasons"][0]
     synthetic = _recall({"a": True}, a={"source_type": "synthetic"})
-    assert synthetic["verdict"] == "ERROR"
+    assert synthetic["verdict"] == "INCONCLUSIVE"  # 0.3: ERROR; missing evidence is not an invalid run
 
 
 def _corpus(category="validated_benign", hosts=None, n=60_000, quality=()):
@@ -275,8 +275,14 @@ COMPARE_MATRIX = [
     ("absent", "silent", "differential", "PASS", 0),         # documented policy: nothing regressed
     ("absent", "alerting", "differential", "INCONCLUSIVE", 3),  # every benign alert is new
     ("absent", "invalid", "differential", "ERROR", 2),
-    ("absent", "silent", "absolute", "ERROR", 2),            # synthetic data: recall cannot be measured
-    ("absent", "alerting", "absolute", "ERROR", 2),
+    # 0.4: a new rule silent on the labelled fixtures fails; one that alerts fails on its benign
+    # false-positive rate. 0.3 returned ERROR for both (recall cannot be measured on synthetic data).
+    ("absent", "silent", "absolute", "FAIL", 1),
+    ("absent", "alerting", "absolute", "FAIL", 1),
+    ("absent", "silent", None, "FAIL", 1),                   # 0.4 default: absolute
+    ("absent", "alerting", None, "FAIL", 1),
+    ("alerting", "silent", None, "FAIL", 1),                 # existing rules stay differential
+    ("alerting", "alerting", None, "PASS", 0),
 ]
 
 
@@ -286,7 +292,8 @@ def test_compare_baseline_status_matrix(demo_cfg, base, cand, policy, verdict, c
     kinds = _versions(out)
     baseline = load_rule_version("baseline", *kinds[base])
     candidate = load_rule_version("candidate", *kinds[cand])
-    r = compare_rules({**cfg, "gate": {"new_rule": policy}}, baseline, candidate)
+    gate = {} if policy is None else {"new_rule": policy}
+    r = compare_rules({**cfg, "gate": gate}, baseline, candidate)
     assert (r["verdict"], r["exit_code"]) == (verdict, code)
     assert r["baseline_status"] == {"alerting": "valid", "silent": "valid"}.get(base, base)
     names = [c["check"] for c in r["checks"]]
@@ -294,8 +301,11 @@ def test_compare_baseline_status_matrix(demo_cfg, base, cand, policy, verdict, c
         assert "baseline_validity" in names and "regression" not in names
         check = checks_by_name(r)["baseline_validity"]
         assert check["verdict"] == "ERROR" and check["source"] == kinds["invalid"][0]
-    if base == "absent" and policy == "absolute" and cand != "invalid":
-        assert {"must_not_alert", "recall", "false_positive_rate"} <= set(names) and r["context_checks"] == []
+    if base == "absent" and policy in ("absolute", None) and cand != "invalid":
+        assert {"silence", "must_not_alert", "recall", "false_positive_rate"} <= set(names)
+        assert r["context_checks"] == [] and "regression" not in names
+    if base != "absent":
+        assert "regression" in names or base == "invalid" or cand == "invalid"
     if base == "absent":
         assert "new rule" in " ".join(r["notes"]) or cand == "invalid"
 
@@ -303,7 +313,7 @@ def test_compare_baseline_status_matrix(demo_cfg, base, cand, policy, verdict, c
 def test_new_rule_policy_is_validated():
     with pytest.raises(GateError, match="new_rule"):
         gate_settings({"gate": {"new_rule": "lenient"}})
-    assert gate_settings({})["new_rule"] == "differential"
+    assert gate_settings({})["new_rule"] == "absolute"  # 0.4 default (0.3: differential)
 
 
 def test_compare_without_benign_corpus(demo_cfg):
@@ -319,11 +329,14 @@ def test_evaluate_on_synthetic_data_refuses_recall(demo_cfg, monkeypatch):
     r = evaluate_rules(cfg, [out / "rules" / "baseline.yml"])
     assert r["generated_at"] == "1970-01-01T00:00:00Z" and r["synthetic_only"]
     c = {x["check"]: x for x in r["rules"][0]["checks"]}
-    assert c["recall"]["verdict"] == "ERROR" and c["must_not_alert"]["verdict"] == "PASS"
+    # 0.4: recall cannot be measured on synthetic data, which is INCONCLUSIVE (0.3: ERROR).
+    assert c["recall"]["verdict"] == "INCONCLUSIVE" and c["must_not_alert"]["verdict"] == "PASS"
+    assert c["silence"]["verdict"] == "PASS" and c["silence"]["by_source"] == {"synthetic": 4}
     assert c["false_positive_rate"]["verdict"] == "FAIL"  # 6 alerts on 723 events: lower bound > 2
-    assert r["verdict"] == "ERROR" and r["exit_code"] == 2
+    assert r["verdict"] == "FAIL" and r["exit_code"] == 1
     two = evaluate_rules(cfg, [out / "rules" / "baseline.yml", out / "rules" / "field-name-typo.yml"])
-    assert two["title"] == "2 rules" and [x["verdict"] for x in two["rules"]] == ["ERROR", "ERROR"]
+    assert two["title"] == "2 rules" and [x["verdict"] for x in two["rules"]] == ["FAIL", "ERROR"]
+    assert two["verdict"] == "ERROR" and two["exit_code"] == 2
     no_benign = evaluate_rules({**cfg, "benign": {}}, [out / "rules" / "baseline.yml"])
     assert any(x["reasons"] == ["no benign corpus configured"] for x in no_benign["rules"][0]["checks"])
     with pytest.raises(GateError):
@@ -417,9 +430,10 @@ def test_cluster_bound_uses_the_detected_share_of_clusters():
     assert r["verdict"] == "INCONCLUSIVE"
 
 
-def _measured(ident, detected, violations=()):
+def _measured(ident, detected, violations=(), expected=1, background=1):
     return {"id": ident, "detected": detected, "must_not_alert_alerts": len(violations),
-            "_violations": list(violations)}
+            "_violations": list(violations), "expected_events": expected,
+            "must_not_alert_events": background}
 
 
 @pytest.mark.parametrize("lost, max_lost, verdict", [(0, 0, "PASS"), (1, 0, "FAIL"), (1, 1, "PASS"),

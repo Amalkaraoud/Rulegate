@@ -2,13 +2,22 @@
 
 Two entry points:
 
-* ``evaluate_rules``: absolute checks for each rule (validity, ``must_not_alert``,
-  scenario recall with exact bounds, benign false-positive rate with exact bounds).
+* ``evaluate_rules``: absolute checks for each rule (validity, silence on labelled
+  scenarios, ``must_not_alert``, scenario recall with exact bounds, benign false-positive
+  rate with exact bounds).
 * ``compare_rules``: the differential gate between a baseline and a candidate version
   of one rule (lost and new scenarios, new ``must_not_alert`` violations, new benign
-  alerts), plus the candidate's absolute checks as context.
+  alerts), plus the candidate's absolute checks as context. A rule with no baseline
+  version is judged on its absolute checks (``gate.new_rule: absolute``, the default
+  since 0.4).
 
 Every check returns a ``Verdict``; the overall verdict is the worst gating check.
+Decision policy (docs/METHODOLOGY.md, "Decision policy"): PASS only when the data are
+sufficient and every check passes; FAIL when the rule is silent on every applicable
+labelled scenario, breaks a mandatory check (``must_not_alert``) or exceeds the
+false-positive budget on its lower bound; INCONCLUSIVE when the data are missing,
+unrepresentative or too uncertain; ERROR when the rule, the configuration, the data or the
+run is invalid. A check that has nothing to look at is INCONCLUSIVE, never PASS.
 Measurements and verdicts are kept separate in the result so a reader can always see
 what a verdict rests on (docs/METHODOLOGY.md).
 """
@@ -61,11 +70,11 @@ DEFAULTS: dict[str, Any] = {
     "regression": {"max_lost": 0},
     "fp": {"budget_per_10k": 2.0, "min_hosts": 3, "max_host_share": 0.5, "group_window_s": 60,
            "max_new_alerts": 0},
-    # A rule with no baseline version (added in the change under review). "differential":
-    # compare against an empty baseline (v0.3.0 behaviour: a new rule that alerts on nothing
-    # passes). "absolute": the candidate's absolute checks (background alerts, recall, benign
-    # false-positive rate) gate the change, because a comparison with nothing carries no evidence.
-    "new_rule": "differential",
+    # A rule with no baseline version (added in the change under review). "absolute" (default
+    # since 0.4): the candidate's own absolute checks gate the change, because a comparison with
+    # nothing carries no evidence. "differential": compare against an empty baseline (the 0.3
+    # default, kept for compatibility: a new rule that alerts on nothing passes it).
+    "new_rule": "absolute",
 }
 
 NEW_RULE_POLICIES = ("differential", "absolute")
@@ -300,6 +309,9 @@ def measure_scenario(version: RuleVersion, ls: LoadedScenario, conn: Any) -> dic
     for a in alerts:
         buckets[_classify_alert(a, ls.scenario)].append(a)
     expected_events = sum(1 for e in ls.events if any(matches(e, c) for c in ls.scenario.expected))
+    background_events = sum(1 for e in ls.events
+                            if not any(matches(e, c) for c in ls.scenario.expected)
+                            and any(matches(e, c) for c in ls.scenario.must_not_alert))
     missing_fields = sorted(f for f in (version.fields.fields if version.fields else [])
                             if f.lower() not in ls.fields_present and f.lower() not in ("eventid", "channel"))
     return {
@@ -311,6 +323,7 @@ def measure_scenario(version: RuleVersion, ls: LoadedScenario, conn: Any) -> dic
         "ambiguous_alerts": len(buckets["ambiguous"]),
         "unexpected_alerts": len(buckets["unexpected"]),
         "expected_events": expected_events,
+        "must_not_alert_events": background_events,
         "fields_absent_from_data": missing_fields,
         "_violations": sorted(_row_key(a) for a in buckets["must_not_alert"]),
         "_unexpected_sample": [_brief(a) for a in buckets["unexpected"][:5]],
@@ -462,23 +475,73 @@ def lab_corpus(cfg: dict[str, Any], split: str = "test") -> BenignCorpus:
 
 # --- checks ------------------------------------------------------------------------------
 
+def applicable(row: dict[str, Any]) -> bool:
+    """A measured scenario that can show detection: its expected events are in the data in scope."""
+    return int(row.get("expected_events", 0)) > 0
+
+
+def silence_check(results: list[dict[str, Any]], scenarios: dict[str, LoadedScenario]) -> dict[str, Any]:
+    """FAIL when the rule raises no expected alert on any applicable labelled scenario.
+
+    Every split and source type counts: silence on a correctly labelled fixture, dev or synthetic
+    included, is a defect of the rule against that fixture (a detection there would prove little,
+    so this check never stands for recall). Silence explained only by fields absent from the data
+    is INCONCLUSIVE: the data cannot show what the rule would do.
+    """
+    rows = [r for r in results if applicable(r)]
+    out: dict[str, Any] = {"check": "silence", "applicable": len(rows),
+                           "detected": sum(1 for r in rows if r["detected"]),
+                           "by_source": dict(Counter(scenarios[r["id"]].scenario.source_type for r in rows))}
+    if not rows:
+        return {**out, "verdict": Verdict.INCONCLUSIVE.value,
+                "reasons": [("no labelled scenario with expected events in scope applies to this rule: "
+                             "whether it detects anything cannot be shown")]}
+    if out["detected"]:
+        return {**out, "verdict": Verdict.PASS.value, "reasons": []}
+    unexplained = sorted(r["id"] for r in rows if not r.get("fields_absent_from_data"))
+    if not unexplained:
+        fields = sorted({f for r in rows for f in r["fields_absent_from_data"]})
+        return {**out, "verdict": Verdict.INCONCLUSIVE.value,
+                "reasons": [(f"silent on all {len(rows)} applicable scenario(s), but each lacks field(s) the "
+                             f"rule uses ({', '.join(fields)}): the data are not representative")]}
+    return {**out, "verdict": Verdict.FAIL.value, "silent_on": unexplained,
+            "reasons": [(f"no expected alert on any of the {len(rows)} applicable labelled scenario(s), "
+                         f"although they hold the expected events: {', '.join(unexplained)}")]}
+
+
 def recall_check(results: list[dict[str, Any]], scenarios: dict[str, LoadedScenario],
                  settings: dict[str, Any]) -> dict[str, Any]:
     rc = settings["recall"]
     split = rc["split"]
     conf = float(settings["confidence"])
     target = float(rc["min"])
-    rows = [r for r in results if scenarios[r["id"]].scenario.split == split
-            and scenarios[r["id"]].scenario.source_type == "public_attack"]
-    all_real = [r for r in results if scenarios[r["id"]].scenario.source_type == "public_attack"]
+    real = [r for r in results if scenarios[r["id"]].scenario.source_type == "public_attack"]
+    # A scenario whose expected events are absent from the data in scope cannot be detected by
+    # any rule, and one that lacks a field the rule reads cannot show what the rule would do:
+    # counting either as a miss would blame the rule for a data defect. Both are left out whether
+    # or not the rule alerted on them, so leaving them out cannot raise the measured recall.
+    no_events = sorted(r["id"] for r in real if not applicable(r))
+    no_fields = sorted(r["id"] for r in real if applicable(r) and r.get("fields_absent_from_data"))
+    unusable = sorted(no_events + no_fields)
+    rows = [r for r in real if r["id"] not in unusable and scenarios[r["id"]].scenario.split == split]
     out: dict[str, Any] = {"check": "recall", "split": split, "unit": rc["unit"], "min": target,
-                           "confidence": conf}
-    if not all_real:
-        return {**out, "verdict": Verdict.ERROR.value,
-                "reasons": ["no labeled public attack scenario: recall cannot be measured"]}
+                           "confidence": conf, "not_applicable": unusable}
+    note = []
+    if no_events:
+        note.append(f"{len(no_events)} labelled scenario(s) have no expected event in scope and are not "
+                    "counted: " + ", ".join(no_events))
+    if no_fields:
+        note.append(f"{len(no_fields)} labelled scenario(s) lack a field the rule reads and are not "
+                    "counted: " + ", ".join(no_fields))
+    if not real:
+        # Missing evidence is INCONCLUSIVE (0.3 reported ERROR): the rule and the data are valid.
+        return {**out, "verdict": Verdict.INCONCLUSIVE.value,
+                "reasons": [("no labelled public attack scenario applies to this rule: recall cannot be "
+                             "measured (synthetic scenarios are never counted as evidence of detection)")]}
     if not rows:
         return {**out, "verdict": Verdict.INCONCLUSIVE.value,
-                "reasons": [f"no {split} scenario; dev scenarios are tuning data and cannot support a verdict"]}
+                "reasons": [(f"no applicable {split} scenario; dev scenarios are tuning data and cannot "
+                             "support a verdict"), *note]}
     k = sum(1 for r in rows if r["detected"])
     n = len(rows)
     clusters: dict[str, list[bool]] = defaultdict(list)
@@ -502,6 +565,7 @@ def recall_check(results: list[dict[str, Any]], scenarios: dict[str, LoadedScena
     if c < n:
         reasons.append(f"{n} scenarios come from {c} independent clusters; the scenario count "
                        "overstates the evidence")
+    reasons += note
     return {**out, "verdict": verdict.value, "reasons": reasons, "detected": k, "scenarios": n,
             "recall": k / n, "lower": lb, "upper": ub, "clusters": c, "clusters_detected_eff": k_eff,
             "cluster_lower": clb, "cluster_upper": cub,
@@ -511,6 +575,8 @@ def recall_check(results: list[dict[str, Any]], scenarios: dict[str, LoadedScena
 def must_not_alert_check(results: list[dict[str, Any]], settings: dict[str, Any],
                          baseline: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     limit = int(settings["must_not_alert"]["max"])
+    name = "must_not_alert" if baseline is None else "must_not_alert_regression"
+    labelled = sum(int(r.get("must_not_alert_events", 0)) for r in results)
     if baseline is None:
         violations = {r["id"]: r["must_not_alert_alerts"] for r in results if r["must_not_alert_alerts"]}
         count = sum(violations.values())
@@ -524,13 +590,19 @@ def must_not_alert_check(results: list[dict[str, Any]], settings: dict[str, Any]
                 violations[r["id"]] = len(new)
         count = sum(violations.values())
         label = "new violations"
-    verdict = Verdict.PASS if count <= limit else Verdict.FAIL
-    reasons = [] if verdict is Verdict.PASS else [
-        f"{count} {label} on labeled background activity (max {limit}): "
-        + ", ".join(f"{k} ({v})" for k, v in sorted(violations.items()))]
-    return {"check": "must_not_alert" if baseline is None else "must_not_alert_regression",
-            "verdict": verdict.value, "reasons": reasons, "count": count, "max": limit,
-            "by_scenario": violations}
+    if count > limit:
+        verdict = Verdict.FAIL
+        reasons = [f"{count} {label} on labeled background activity (max {limit}): "
+                   + ", ".join(f"{k} ({v})" for k, v in sorted(violations.items()))]
+    elif labelled == 0:
+        # Nothing to stay quiet on: the check was not performed, which proves nothing.
+        verdict = Verdict.INCONCLUSIVE
+        reasons = [("no labelled background event in the applicable scenarios: silence on activity the "
+                    "rule must ignore cannot be shown")]
+    else:
+        verdict, reasons = Verdict.PASS, []
+    return {"check": name, "verdict": verdict.value, "reasons": reasons, "count": count, "max": limit,
+            "labelled_events": labelled, "by_scenario": violations}
 
 
 def regression_check(base: list[dict[str, Any]], cand: list[dict[str, Any]],
@@ -540,9 +612,15 @@ def regression_check(base: list[dict[str, Any]], cand: list[dict[str, Any]],
     lost = sorted(s for s in before if before[s] and not after.get(s, False))
     new = sorted(s for s in after if after[s] and not before.get(s, False))
     limit = int(settings["regression"]["max_lost"])
-    verdict = Verdict.PASS if len(lost) <= limit else Verdict.FAIL
-    reasons = [] if verdict is Verdict.PASS else [
-        f"{len(lost)} scenario(s) detected by the baseline are no longer detected: " + ", ".join(lost)]
+    if len(lost) > limit:
+        verdict = Verdict.FAIL
+        reasons = [f"{len(lost)} scenario(s) detected by the baseline are no longer detected: " + ", ".join(lost)]
+    elif not any(applicable(r) for r in cand):
+        verdict = Verdict.INCONCLUSIVE
+        reasons = [("no labelled scenario with expected events applies to this rule: the absence of lost "
+                    "detections shows nothing")]
+    else:
+        verdict, reasons = Verdict.PASS, []
     split_of = {k: v.scenario.split for k, v in scenarios.items()}
     return {"check": "regression", "verdict": verdict.value, "reasons": reasons, "max_lost": limit,
             "lost": [{"id": s, "split": split_of[s]} for s in lost],
@@ -656,6 +734,7 @@ def absolute_checks(version: RuleVersion, measured: dict[str, Any], inputs: Inpu
     if not version.usable:
         return checks
     by_id = {ls.scenario.id: ls for ls in inputs.scenarios}
+    checks.append(silence_check(measured["scenarios"], by_id))
     # Labelled background counts on every scenario, synthetic included: a violation is a
     # real defect of the rule against that fixture, and a clean result proves nothing more.
     checks.append(must_not_alert_check(measured["scenarios"], settings))
@@ -736,7 +815,7 @@ def _decide(checks: list[dict[str, Any]], gating: set[str], policy: str) -> tupl
     return verdict, exit_code(verdict, policy)
 
 
-ABSOLUTE_GATING = {"validity", "must_not_alert", "recall", "false_positive_rate"}
+ABSOLUTE_GATING = {"validity", "silence", "must_not_alert", "recall", "false_positive_rate"}
 COMPARE_GATING = {"validity", "baseline_validity", "regression", "must_not_alert_regression", "fp_increase"}
 
 

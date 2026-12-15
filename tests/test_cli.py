@@ -147,9 +147,10 @@ def test_missing_config_and_empty_gating_folder(tmp_path, capsys):
 
 def test_evaluate_default_gating_folder_and_dev(demo_dir, tmp_path):
     _out, cfg = demo_dir
-    assert run(cfg, "evaluate", "--report-dir", str(tmp_path / "r")) == 2  # synthetic: recall ERROR
+    # Synthetic data: recall INCONCLUSIVE (missing evidence, 0.3: ERROR), false positives FAIL.
+    assert run(cfg, "evaluate", "--report-dir", str(tmp_path / "r")) == 1
     assert (tmp_path / "r" / "evaluate.html").exists()
-    assert run(cfg, "evaluate", "--dev") == 2
+    assert run(cfg, "evaluate", "--dev") == 3  # no dev scenario: nothing to judge (0.3: ERROR)
     assert run(cfg, "evaluate", "--format", "pdf", "--report-dir", str(tmp_path / "x")) == 2
 
 

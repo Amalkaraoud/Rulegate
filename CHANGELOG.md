@@ -2,6 +2,33 @@
 
 All notable changes are listed here. Dates are in UTC.
 
+## 0.4.0 (unreleased, in preparation)
+
+### Changed
+
+- **New rules are judged on their own evidence by default.** `gate.new_rule` now defaults to
+  `absolute`: a rule with no baseline version passes only on its own silence,
+  `must_not_alert`, recall and false-positive checks. In 0.3 a new rule was compared with an
+  empty baseline, so a rule that alerts on nothing passed. `gate.new_rule: differential` keeps
+  the old behaviour. Existing rules keep the differential gate.
+- **Decision policy (METHODOLOGY 2.1).** PASS only on sufficient data with every check passing.
+  FAIL on silence across every applicable labelled scenario, on a broken mandatory check or on
+  a false-positive rate above budget on its lower bound. INCONCLUSIVE on missing,
+  unrepresentative or uncertain data. ERROR on an invalid rule, configuration, data or run.
+- **Missing evidence is never a PASS.** `must_not_alert` with no labelled background event and
+  regression with no applicable scenario are INCONCLUSIVE (0.3: PASS). Recall with no labelled
+  public scenario is INCONCLUSIVE (0.3: ERROR).
+
+### Added
+
+- `silence` check: FAIL when a rule raises no expected alert on any applicable labelled
+  scenario; INCONCLUSIVE when no scenario applies, or when the silence is explained only by
+  fields absent from the data.
+- Scenarios whose expected events are absent from the data, or that lack a field the rule reads,
+  are left out of recall whatever the outcome and listed under `not_applicable`. On the public
+  data shipped today no figure changes.
+- `must_not_alert_events` per scenario and `labelled_events` per check in the JSON report.
+
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 
 Reliability patch. Each defect below was reproduced on 0.3.0 before being fixed, and has
