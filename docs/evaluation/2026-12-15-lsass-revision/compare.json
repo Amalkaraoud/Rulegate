@@ -1,0 +1,1542 @@
+{
+  "baseline": {
+    "absent": false,
+    "error": null,
+    "fields": {
+      "case_mismatch": [],
+      "errors": [],
+      "event_id": 10,
+      "fields": [
+        "TargetImage",
+        "GrantedAccess"
+      ],
+      "keyword_detections": [],
+      "logsource": {
+        "category": "process_access",
+        "product": "windows"
+      },
+      "ok": true,
+      "unknown": []
+    },
+    "id": "f9307c5e-a8f0-47dd-a11e-7c1a277833b3",
+    "label": "baseline",
+    "level": "high",
+    "queries": [
+      "SELECT * FROM logs WHERE Channel='Microsoft-Windows-Sysmon/Operational' AND (EventID=10 AND (TargetImage LIKE '%\\\\lsass.exe' ESCAPE '\\' AND (GrantedAccess='0x1010' OR GrantedAccess='0x1410' OR GrantedAccess='0x1438' OR GrantedAccess='0x143a' OR GrantedAccess='0x1038' OR GrantedAccess='0x1fffff')))"
+    ],
+    "sha256": "21b3126315f1d49891fab3873f30b1a0889fd28ddbe7bf2b8a570aaf0052d83c",
+    "source": "HEAD:rules/rulegate/lsass_suspicious_access.yml",
+    "tags": [
+      "attack.credential-access",
+      "attack.t1003.001"
+    ],
+    "title": "Suspicious Process Access To LSASS With Credential-Dumping Access Masks"
+  },
+  "benign_corpora": [
+    {
+      "assets": [
+        {
+          "archive_sha256": "dde89557c8dd19756d1fb4797f566aaa94509847c2740968bf04b5bea0b34ec1",
+          "eligible": 92,
+          "host": "WIN-FPV0DSIC9O6",
+          "id": "evtx-baseline-win2022-ad",
+          "prepared_sha256": "65e1bffb7fd68990f10ba2ee9b7a1c4e66aa9d58bf1a9b5f4474b33e11d3f8aa",
+          "records_read": 428776,
+          "span": {
+            "first": "2022-04-07T08:10:56Z",
+            "hours": 9.554,
+            "last": "2022-04-07T17:44:12Z"
+          }
+        },
+        {
+          "archive_sha256": "739079e63fc8a81d0b20eff6ee76b2f104a0cf6df115802c9bca128417c1e117",
+          "eligible": 2562,
+          "host": "WinDev2310Eval",
+          "id": "evtx-baseline-win11-client-2023",
+          "prepared_sha256": "dac1cb70139ba179aee918eb7705a396091033050b03e12bf60fd572c1370dca",
+          "records_read": 1441177,
+          "span": {
+            "first": "2023-11-05T22:52:26Z",
+            "hours": 3.203,
+            "last": "2023-11-06T02:04:36Z"
+          }
+        },
+        {
+          "archive_sha256": "4b3337d857f8e03273f831ad25db75e02a5a8b26b5ec14bb63727459250a5a73",
+          "eligible": 4747,
+          "host": "Agamemnon",
+          "id": "evtx-baseline-win2022-azure",
+          "prepared_sha256": "fab0608f42aa33b93ef21d1bdb3f8e171b646d7beb863ba01d0b98e81c21f4b0",
+          "records_read": 1393959,
+          "span": {
+            "first": "2022-09-18T09:32:11Z",
+            "hours": 5.084,
+            "last": "2022-09-18T14:37:13Z"
+          }
+        }
+      ],
+      "category": "presumed_benign",
+      "eligible": 7401,
+      "fingerprint": "d8e447ff2b17de7d3f362f89918fa1184d6a3216761234619fb1426a05d61df1",
+      "hosts": {
+        "agamemnon": {
+          "events": 4747,
+          "hours": 5.084
+        },
+        "win-fpv0dsic9o6": {
+          "events": 92,
+          "hours": 9.554
+        },
+        "windev2310eval": {
+          "events": 2562,
+          "hours": 3.203
+        }
+      },
+      "license": "Apache-2.0",
+      "name": "evtx_baseline",
+      "quality": [],
+      "source": "NextronSystems evtx-baseline",
+      "split": "test"
+    }
+  ],
+  "candidate": {
+    "absent": false,
+    "error": null,
+    "fields": {
+      "case_mismatch": [],
+      "errors": [],
+      "event_id": 10,
+      "fields": [
+        "TargetImage",
+        "GrantedAccess",
+        "SourceImage",
+        "CallTrace"
+      ],
+      "keyword_detections": [],
+      "logsource": {
+        "category": "process_access",
+        "product": "windows"
+      },
+      "ok": true,
+      "unknown": []
+    },
+    "id": "f9307c5e-a8f0-47dd-a11e-7c1a277833b3",
+    "label": "candidate",
+    "level": "high",
+    "queries": [
+      "SELECT * FROM logs WHERE Channel='Microsoft-Windows-Sysmon/Operational' AND (EventID=10 AND ((TargetImage LIKE '%\\\\lsass.exe' ESCAPE '\\' AND (GrantedAccess='0x1010' OR GrantedAccess='0x1410' OR GrantedAccess='0x1438' OR GrantedAccess='0x143a' OR GrantedAccess='0x1038' OR GrantedAccess='0x1fffff')) AND (NOT COALESCE(((SourceImage LIKE 'C:\\\\Windows\\\\System32\\\\msiexec.exe' ESCAPE '\\' OR SourceImage LIKE 'C:\\\\Windows\\\\SysWOW64\\\\msiexec.exe' ESCAPE '\\' OR SourceImage LIKE 'C:\\\\Windows\\\\System32\\\\wininit.exe' ESCAPE '\\' OR SourceImage LIKE 'C:\\\\Windows\\\\System32\\\\csrss.exe' ESCAPE '\\' OR SourceImage LIKE 'C:\\\\Windows\\\\System32\\\\MRT.exe' ESCAPE '\\' OR SourceImage LIKE 'C:\\\\Windows\\\\System32\\\\wbem\\\\WmiPrvSE.exe' ESCAPE '\\') AND (NOT COALESCE((CallTrace LIKE '%dbgcore.dll%' ESCAPE '\\' OR CallTrace LIKE '%dbghelp.dll%' ESCAPE '\\' OR CallTrace LIKE '%comsvcs.dll%' ESCAPE '\\' OR CallTrace LIKE '%UNKNOWN(%' ESCAPE '\\'), 0))), 0))))"
+    ],
+    "sha256": "282ec329a9ef2fb318027ef12d2fc2e823a779c4c2c1a5bffc96e7edf64938ce",
+    "source": "rules/rulegate/lsass_suspicious_access.yml",
+    "tags": [
+      "attack.credential-access",
+      "attack.t1003.001"
+    ],
+    "title": "Suspicious Process Access To LSASS With Credential-Dumping Access Masks"
+  },
+  "checks": [
+    {
+      "check": "validity",
+      "reasons": [],
+      "verdict": "PASS"
+    },
+    {
+      "check": "regression",
+      "lost": [],
+      "max_lost": 0,
+      "new": [],
+      "reasons": [],
+      "unchanged_detected": [
+        "e2m-lsassy-comsvcs",
+        "e2m-mimikatz-lsass-dump",
+        "eas-babyshark-mimikatz-powershell",
+        "eas-byovd-zam64-ppldump",
+        "eas-dumpert-andrewspecial",
+        "eas-invoke-mimikatz-github",
+        "eas-malseclogon",
+        "eas-mimikatz-sekurlsa-logonpasswords",
+        "eas-procdump-process-reflection",
+        "eas-procdump-taskmgr-memdump",
+        "otrf-cmd-lsass-dumpert-syscalls",
+        "otrf-empire-mimikatz-logonpasswords",
+        "otrf-lsass-campaign-01-kiwi-logonpasswords",
+        "otrf-lsass-campaign-02-procdump",
+        "otrf-lsass-campaign-03-comsvcs",
+        "otrf-lsass-campaign-04-out-minidump",
+        "otrf-lsass-campaign-05-sharpdump",
+        "otrf-lsass-campaign-06-dumpert",
+        "otrf-lsass-campaign-07-nanodump",
+        "otrf-psh-lsass-comsvcs-minidump",
+        "otrf-rdp-taskmanager-lsass-dump"
+      ],
+      "unchanged_missed": [
+        "eas-ppldump-knowndll-hijack"
+      ],
+      "verdict": "PASS"
+    },
+    {
+      "by_scenario": {},
+      "check": "must_not_alert_regression",
+      "count": 0,
+      "max": 0,
+      "reasons": [],
+      "verdict": "PASS"
+    },
+    {
+      "check": "fp_increase",
+      "corpus": "evtx_baseline",
+      "max": 0,
+      "new_alert_groups": 0,
+      "new_alerts": 0,
+      "new_alerts_per_host_day": 0.0,
+      "reasons": [],
+      "removed_alerts": 54,
+      "top_new_sources": [],
+      "verdict": "PASS"
+    }
+  ],
+  "config_sha256": "2933306e3de05423c02d75738e872c95999e0527d39bf8fb05d63bb3343de34c",
+  "context_checks": [
+    {
+      "by_scenario": {},
+      "check": "must_not_alert",
+      "count": 0,
+      "max": 0,
+      "reasons": [],
+      "verdict": "PASS"
+    },
+    {
+      "check": "recall",
+      "cluster_lower": 0.5708644529685656,
+      "cluster_upper": 0.9943169550119519,
+      "clusters": 9,
+      "clusters_detected_eff": 8,
+      "confidence": 0.95,
+      "detected": 15,
+      "lower": 0.7360426027114317,
+      "min": 0.85,
+      "missed": [
+        "eas-ppldump-knowndll-hijack"
+      ],
+      "reasons": [
+        "lower bound 0.571 < 0.85 <= upper bound 0.994: 16 scenarios in 9 clusters cannot establish recall >= 0.85",
+        "16 scenarios come from 9 independent clusters; the scenario count overstates the evidence"
+      ],
+      "recall": 0.9375,
+      "scenarios": 16,
+      "split": "heldout",
+      "unit": "cluster",
+      "upper": 0.9967993022898114,
+      "verdict": "INCONCLUSIVE"
+    },
+    {
+      "alert_groups": 50,
+      "alerts": 6261,
+      "alerts_on_unlisted_hosts": {},
+      "alerts_per_host_day": 8422.398,
+      "budget_per_10k": 2.0,
+      "category": "presumed_benign",
+      "check": "false_positive_rate",
+      "confidence": 0.95,
+      "corpus": "evtx_baseline",
+      "eligible_events": 7401,
+      "events_needed_at_this_count": 31963640,
+      "hosts": 3,
+      "lower_per_10k": 7124.990787259847,
+      "max_host_share": 0.6414,
+      "observed_hours": 17.841,
+      "overdispersion_phi": 61.9243,
+      "per_10k": 8459.6676124848,
+      "reasons": [
+        "lower bound 7124.99 per 10k exceeds the budget of 2",
+        "measured on presumed_benign data: review the listed alerts"
+      ],
+      "upper_per_10k": 9979.933783540338,
+      "verdict": "FAIL"
+    }
+  ],
+  "engine": {
+    "evtx": "0.18.0",
+    "pysigma": "2.4.0",
+    "pysigma-backend-sqlite": "2.3.0",
+    "pysigma-pipeline-sysmon": "3.0.0"
+  },
+  "exit_code": 0,
+  "generated_at": "2026-12-15T12:00:00Z",
+  "measurements": {
+    "baseline": {
+      "benign": [
+        {
+          "alert_groups": 70,
+          "alerts": 6315,
+          "concentration": {
+            "by_host": [
+              {
+                "count": 3767,
+                "share": 0.5965162311955661,
+                "value": "Agamemnon"
+              },
+              {
+                "count": 2513,
+                "share": 0.3979414093428345,
+                "value": "WinDev2310Eval"
+              },
+              {
+                "count": 25,
+                "share": 0.00395882818685669,
+                "value": "WIN-FPV0DSIC9O6.sigma.fr"
+              },
+              {
+                "count": 10,
+                "share": 0.001583531274742676,
+                "value": "WIN-FPV0DSIC9O6"
+              }
+            ],
+            "by_process": [
+              {
+                "count": 3750,
+                "share": 0.5938242280285035,
+                "value": "C:\\Users\\neo\\Downloads\\procexp64.exe"
+              },
+              {
+                "count": 2379,
+                "share": 0.37672209026128267,
+                "value": "C:\\Users\\User\\AppData\\Local\\Temp\\C5317C~1\\avastinst4.exe"
+              },
+              {
+                "count": 41,
+                "share": 0.0064924782264449725,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\AviraSecurityCenterAgent.exe"
+              },
+              {
+                "count": 23,
+                "share": 0.003642121931908155,
+                "value": "C:\\Windows\\system32\\MRT.exe"
+              },
+              {
+                "count": 16,
+                "share": 0.002533650039588282,
+                "value": "C:\\Windows\\system32\\wbem\\wmiprvse.exe"
+              }
+            ],
+            "by_process_access": [
+              {
+                "count": 3749,
+                "share": 0.5936658749010293,
+                "value": "C:\\Users\\neo\\Downloads\\procexp64.exe 0x1fffff"
+              },
+              {
+                "count": 2379,
+                "share": 0.37672209026128267,
+                "value": "C:\\Users\\User\\AppData\\Local\\Temp\\C5317C~1\\avastinst4.exe 0x1fffff"
+              },
+              {
+                "count": 41,
+                "share": 0.0064924782264449725,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\AviraSecurityCenterAgent.exe 0x1fffff"
+              },
+              {
+                "count": 23,
+                "share": 0.003642121931908155,
+                "value": "C:\\Windows\\system32\\MRT.exe 0x1410"
+              },
+              {
+                "count": 16,
+                "share": 0.002533650039588282,
+                "value": "C:\\Windows\\system32\\wbem\\wmiprvse.exe 0x1410"
+              }
+            ],
+            "concentrated": true
+          },
+          "corpus": "evtx_baseline",
+          "per_host_alerts": {
+            "agamemnon": 3767,
+            "win-fpv0dsic9o6": 35,
+            "windev2310eval": 2513
+          }
+        }
+      ],
+      "scenarios": [
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-empire-mimikatz-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-cmd-lsass-dumpert-syscalls",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 1,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-rdp-taskmanager-lsass-dump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-psh-lsass-comsvcs-minidump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "e2m-mimikatz-lsass-dump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "e2m-lsassy-comsvcs",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 4,
+          "ambiguous_alerts": 3,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-01-kiwi-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 4,
+          "ambiguous_alerts": 1,
+          "detected": true,
+          "expected_alerts": 3,
+          "expected_events": 3,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-02-procdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 2,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-03-comsvcs",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-04-out-minidump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-05-sharpdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-06-dumpert",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-07-nanodump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-mimikatz-sekurlsa-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-procdump-taskmgr-memdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 8,
+          "ambiguous_alerts": 4,
+          "detected": true,
+          "expected_alerts": 4,
+          "expected_events": 4,
+          "fields_absent_from_data": [],
+          "id": "eas-dumpert-andrewspecial",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 3,
+          "expected_events": 3,
+          "fields_absent_from_data": [],
+          "id": "eas-procdump-process-reflection",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-invoke-mimikatz-github",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-babyshark-mimikatz-powershell",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-malseclogon",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 2,
+          "detected": false,
+          "expected_alerts": 0,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-ppldump-knowndll-hijack",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-byovd-zam64-ppldump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        }
+      ]
+    },
+    "candidate": {
+      "benign": [
+        {
+          "alert_groups": 50,
+          "alerts": 6261,
+          "concentration": {
+            "by_host": [
+              {
+                "count": 3755,
+                "share": 0.5997444497684076,
+                "value": "Agamemnon"
+              },
+              {
+                "count": 2495,
+                "share": 0.39849864238939464,
+                "value": "WinDev2310Eval"
+              },
+              {
+                "count": 10,
+                "share": 0.0015971889474524837,
+                "value": "WIN-FPV0DSIC9O6"
+              },
+              {
+                "count": 1,
+                "share": 0.00015971889474524837,
+                "value": "WIN-FPV0DSIC9O6.sigma.fr"
+              }
+            ],
+            "by_process": [
+              {
+                "count": 3750,
+                "share": 0.5989458552946814,
+                "value": "C:\\Users\\neo\\Downloads\\procexp64.exe"
+              },
+              {
+                "count": 2379,
+                "share": 0.3799712505989459,
+                "value": "C:\\Users\\User\\AppData\\Local\\Temp\\C5317C~1\\avastinst4.exe"
+              },
+              {
+                "count": 41,
+                "share": 0.006548474684555183,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\AviraSecurityCenterAgent.exe"
+              },
+              {
+                "count": 11,
+                "share": 0.001756907842197732,
+                "value": "C:\\Windows\\Sysmon64.exe"
+              },
+              {
+                "count": 11,
+                "share": 0.001756907842197732,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\setup.exe"
+              }
+            ],
+            "by_process_access": [
+              {
+                "count": 3749,
+                "share": 0.5987861363999362,
+                "value": "C:\\Users\\neo\\Downloads\\procexp64.exe 0x1fffff"
+              },
+              {
+                "count": 2379,
+                "share": 0.3799712505989459,
+                "value": "C:\\Users\\User\\AppData\\Local\\Temp\\C5317C~1\\avastinst4.exe 0x1fffff"
+              },
+              {
+                "count": 41,
+                "share": 0.006548474684555183,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\AviraSecurityCenterAgent.exe 0x1fffff"
+              },
+              {
+                "count": 11,
+                "share": 0.001756907842197732,
+                "value": "C:\\Windows\\Sysmon64.exe 0x1fffff"
+              },
+              {
+                "count": 11,
+                "share": 0.001756907842197732,
+                "value": "C:\\Program Files (x86)\\Avira\\Antivirus\\setup.exe 0x1fffff"
+              }
+            ],
+            "concentrated": true
+          },
+          "corpus": "evtx_baseline",
+          "per_host_alerts": {
+            "agamemnon": 3755,
+            "win-fpv0dsic9o6": 11,
+            "windev2310eval": 2495
+          }
+        }
+      ],
+      "scenarios": [
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-empire-mimikatz-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-cmd-lsass-dumpert-syscalls",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 1,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-rdp-taskmanager-lsass-dump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-psh-lsass-comsvcs-minidump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "e2m-mimikatz-lsass-dump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "e2m-lsassy-comsvcs",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 1,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-01-kiwi-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 3,
+          "expected_events": 3,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-02-procdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 1,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-03-comsvcs",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-04-out-minidump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-05-sharpdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-06-dumpert",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "otrf-lsass-campaign-07-nanodump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-mimikatz-sekurlsa-logonpasswords",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-procdump-taskmgr-memdump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 8,
+          "ambiguous_alerts": 4,
+          "detected": true,
+          "expected_alerts": 4,
+          "expected_events": 4,
+          "fields_absent_from_data": [],
+          "id": "eas-dumpert-andrewspecial",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 3,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 3,
+          "expected_events": 3,
+          "fields_absent_from_data": [],
+          "id": "eas-procdump-process-reflection",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-invoke-mimikatz-github",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 2,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-babyshark-mimikatz-powershell",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-malseclogon",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 2,
+          "ambiguous_alerts": 2,
+          "detected": false,
+          "expected_alerts": 0,
+          "expected_events": 2,
+          "fields_absent_from_data": [],
+          "id": "eas-ppldump-knowndll-hijack",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        },
+        {
+          "alerts": 1,
+          "ambiguous_alerts": 0,
+          "detected": true,
+          "expected_alerts": 1,
+          "expected_events": 1,
+          "fields_absent_from_data": [],
+          "id": "eas-byovd-zam64-ppldump",
+          "must_not_alert_alerts": 0,
+          "unexpected_alerts": 0,
+          "unexpected_sample": [],
+          "violation_sample": []
+        }
+      ]
+    }
+  },
+  "mode": "compare",
+  "notes": [],
+  "rulegate_version": "0.3.0",
+  "scenarios": [
+    {
+      "cluster": "theshire/WORKSTATION5",
+      "events_in_scope": 272,
+      "events_read": 6026,
+      "expected_events_present": 1,
+      "id": "otrf-empire-mimikatz-logonpasswords",
+      "license": "MIT",
+      "manifest": "datasets/attack/manifest.yaml",
+      "read": {
+        "records": 6026
+      },
+      "sha256": "bb4c057b62d781be5426e011872ba1a15070c07afbb24848a14458f4b22b06fb",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "Empire Mimikatz LogonPasswords",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/empire_mimikatz_logonpasswords.zip"
+    },
+    {
+      "cluster": "theshire/WORKSTATION5",
+      "events_in_scope": 44,
+      "events_read": 118,
+      "expected_events_present": 2,
+      "id": "otrf-cmd-lsass-dumpert-syscalls",
+      "license": "MIT",
+      "manifest": "datasets/attack/manifest.yaml",
+      "read": {
+        "records": 118
+      },
+      "sha256": "a28dbf708685a80edfb0b3d2a00c9bf196dd394fc1d61a933878841f4872a7ed",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "Lsass Memory Dump via Syscalls (Outflank Dumpert)",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/cmd_lsass_memory_dumpert_syscalls.zip"
+    },
+    {
+      "cluster": "theshire/WORKSTATION5",
+      "events_in_scope": 1962,
+      "events_read": 5489,
+      "expected_events_present": 2,
+      "id": "otrf-rdp-taskmanager-lsass-dump",
+      "license": "MIT",
+      "manifest": "datasets/attack/manifest.yaml",
+      "read": {
+        "records": 5489
+      },
+      "sha256": "a7761e64c891162e949afebf367084a6dddd2f3dac7b91bce870fcf9f6206fba",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "RDP TaskManager LSASS Dump",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/rdp_interactive_taskmanager_lsass_dump.zip"
+    },
+    {
+      "cluster": "theshire/WORKSTATION5",
+      "events_in_scope": 68,
+      "events_read": 184,
+      "expected_events_present": 2,
+      "id": "otrf-psh-lsass-comsvcs-minidump",
+      "label_source": "dataset name (comsvcs MiniDump); the only LSASS accesses are by rundll32.exe",
+      "license": "MIT",
+      "manifest": "datasets/attack/manifest.yaml",
+      "read": {
+        "records": 184
+      },
+      "sha256": "0af9e920220d746432f0972be83ad057629695540aecd68c15869d190786e1ae",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "LSASS memory dump with comsvcs.dll MiniDump via rundll32 (PowerShell)",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/atomic/windows/credential_access/host/psh_lsass_memory_dump_comsvcs.zip"
+    },
+    {
+      "cluster": "offsec/FS03",
+      "events_in_scope": 1,
+      "events_read": 3,
+      "expected_events_present": 1,
+      "id": "e2m-mimikatz-lsass-dump",
+      "label_source": "file name (Mimikatz LSASS process dump)",
+      "license": "CC0 1.0 Universal",
+      "manifest": "datasets/attack/dev_evtx_to_mitre.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 3,
+        "source": "e2m-mimikatz-lsass-dump.evtx",
+        "truncated": false
+      },
+      "sha256": "3d81a6b0443c91daa4837ef67abf9b2d417d7001db90fb0cbe34f1808ee2f171",
+      "source": "EVTX-to-MITRE-Attack",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "Mimikatz LSASS process dump",
+      "url": "https://raw.githubusercontent.com/mdecrevoisier/EVTX-to-MITRE-Attack/474856008f037ccd42753f02a631b42690195829/TA0006-Credential%20Access/T1003-Credential%20dumping/ID10-Mimikatz%20LSASS%20process%20dump.evtx"
+    },
+    {
+      "cluster": "offsec/FS03",
+      "events_in_scope": 1,
+      "events_read": 14,
+      "expected_events_present": 1,
+      "id": "e2m-lsassy-comsvcs",
+      "label_source": "file name (LSASS dump with LSASSY)",
+      "license": "CC0 1.0 Universal",
+      "manifest": "datasets/attack/dev_evtx_to_mitre.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 14,
+        "source": "e2m-lsassy-comsvcs.evtx",
+        "truncated": false
+      },
+      "sha256": "29a1c8656a78c0172317b9d58e3c037dd9c5d8b823e2495140b7771cf1cc384b",
+      "source": "EVTX-to-MITRE-Attack",
+      "source_type": "public_attack",
+      "split": "dev",
+      "technique": "T1003.001",
+      "title": "lsassy remote LSASS dump (rundll32 comsvcs)",
+      "url": "https://raw.githubusercontent.com/mdecrevoisier/EVTX-to-MITRE-Attack/474856008f037ccd42753f02a631b42690195829/TA0006-Credential%20Access/T1003-Credential%20dumping/ID1-LSASS%20dump%20with%20LSASSY%20%28SYSMON%29.evtx"
+    },
+    {
+      "cluster": "pandalab/MKT01",
+      "events_in_scope": 30414,
+      "events_read": 53698,
+      "expected_events_present": 1,
+      "id": "otrf-lsass-campaign-01-kiwi-logonpasswords",
+      "label_source": "_metadata/LSASS_campaign_01.yaml (adversary_view, \"migrate 1400\" then kiwi_cmd)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 53698
+      },
+      "sha256": "79045fcc5a8689efed8db4911cadc11b554ef8b0bed1428ee490bb8c3f2578e6",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Meterpreter kiwi sekurlsa::logonpasswords after migrating into svchost PID 1400",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_01/metasploit_logonpasswords_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/ACCT01",
+      "events_in_scope": 26468,
+      "events_read": 42482,
+      "expected_events_present": 3,
+      "id": "otrf-lsass-campaign-02-procdump",
+      "label_source": "_metadata/LSASS_campaign_02.yaml (execute -f procdump.exe -ma lsass.exe)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 42482
+      },
+      "sha256": "2b32f11b1465f49df8bb4040652b001e4bb8a92de6ae7e84c2977abe68273f04",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Procdump full dump of LSASS executed through Meterpreter",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_02/metasploit_procdump_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/PRD01",
+      "events_in_scope": 30074,
+      "events_read": 41954,
+      "expected_events_present": 1,
+      "id": "otrf-lsass-campaign-03-comsvcs",
+      "label_source": "_metadata/LSASS_campaign_03.yaml (powershell_execute rundll32 comsvcs.dll MiniDump)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 41954
+      },
+      "sha256": "97a834cd72b0803d544c62cc45a41b18a4cc04a605735096be4bc5dad5e9fe7b",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "rundll32 comsvcs.dll MiniDump of LSASS through the Meterpreter PowerShell extension",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_03/metasploit_comsvcs_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/IT01",
+      "events_in_scope": 22871,
+      "events_read": 40568,
+      "expected_events_present": 2,
+      "id": "otrf-lsass-campaign-04-out-minidump",
+      "label_source": "_metadata/LSASS_campaign_04.yaml (load powershell; Get-Process lsass | Out-Minidump)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 40568
+      },
+      "sha256": "d6150eab4013ed0a7fc9c6b7266187214706c543c9dc3a370603f524def5de63",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "PowerSploit Out-Minidump run inside the Meterpreter payload process",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_04/metasploit_out-minidump_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/MKT01",
+      "events_in_scope": 30619,
+      "events_read": 59707,
+      "expected_events_present": 2,
+      "id": "otrf-lsass-campaign-05-sharpdump",
+      "label_source": "_metadata/LSASS_campaign_05.yaml (execute -f SharpDump.exe)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 59707
+      },
+      "sha256": "79e347b411beefaf5c7d0c951fdcb9d308fce20f8eabe666c11fa7b6165053b8",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "SharpDump executed through Meterpreter",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_05/metasploit_sharpdump_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/MKT01",
+      "events_in_scope": 31522,
+      "events_read": 58096,
+      "expected_events_present": 2,
+      "id": "otrf-lsass-campaign-06-dumpert",
+      "label_source": "_metadata/LSASS_campaign_06.yaml (execute -f Outflank-Dumpert.exe)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 58096
+      },
+      "sha256": "ee996c0ddc32611c572f59a68869f7d4327aaac04a3aeee65916b7221347dc1d",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Outflank Dumpert executed through Meterpreter",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_06/metasploit_outflank-dumpert_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "pandalab/MKT01",
+      "events_in_scope": 30225,
+      "events_read": 57724,
+      "expected_events_present": 2,
+      "id": "otrf-lsass-campaign-07-nanodump",
+      "label_source": "_metadata/LSASS_campaign_07.yaml (execute -f nanodump.x64.exe --write)",
+      "license": "MIT (repository LICENSE, Copyright (c) 2021 Open Threat Research Forge)",
+      "manifest": "datasets/attack/heldout_otrf_compound.yaml",
+      "read": {
+        "records": 57724
+      },
+      "sha256": "5335635ef2bce0fb3f8704e17fb04a3be7400ac7c4bcd6ec7c14454632acaaaf",
+      "source": "OTRF Security-Datasets",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "nanodump executed through Meterpreter",
+      "url": "https://raw.githubusercontent.com/OTRF/Security-Datasets/d9d40ef123d2c87d5d3df28c96bcab4f0faccc87/datasets/compound/LSASS_campaign_07/metasploit_nanodump_lsass_memory_dump.zip"
+    },
+    {
+      "cluster": "eas/PC04",
+      "events_in_scope": 1,
+      "events_read": 1,
+      "expected_events_present": 1,
+      "id": "eas-mimikatz-sekurlsa-logonpasswords",
+      "label_source": "file name (mimikatz sekurlsa logonpasswords)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 1,
+        "source": "eas-mimikatz-sekurlsa-logonpasswords.evtx",
+        "truncated": false
+      },
+      "sha256": "9a1689574ed08c1fb18e7ff3f3bed612109aedcb7bf8efbf3537d756e669e96f",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Mimikatz sekurlsa::logonpasswords",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/sysmon_10_lsass_mimikatz_sekurlsa_logonpasswords.evtx"
+    },
+    {
+      "cluster": "eas/PC04",
+      "events_in_scope": 2,
+      "events_read": 4,
+      "expected_events_present": 2,
+      "id": "eas-procdump-taskmgr-memdump",
+      "label_source": "file name (lsass memdump, Sysmon 10 and 11 = access and dump file creation)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 4,
+        "source": "eas-procdump-taskmgr-memdump.evtx",
+        "truncated": false
+      },
+      "sha256": "915f0859251552b6c33efc32f6184d2c25419c5859852124a7f14ed6ec1a3723",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "LSASS memory dump with procdump and Task Manager",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/sysmon_10_11_lsass_memdump.evtx"
+    },
+    {
+      "cluster": "eas/alice.insecurebank.local",
+      "events_in_scope": 8,
+      "events_read": 15,
+      "expected_events_present": 4,
+      "id": "eas-dumpert-andrewspecial",
+      "label_source": "file name (outflank dumpert and andrewspecial memdump)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 15,
+        "source": "eas-dumpert-andrewspecial.evtx",
+        "truncated": false
+      },
+      "sha256": "f0d11bf8e186947aaf64c3a57debb1b665f518e2dab13acdaafb30c7e8d262af",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Outflank Dumpert and AndrewSpecial LSASS dumps",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/sysmon_10_11_outlfank_dumpert_and_andrewspecial_memdump.evtx"
+    },
+    {
+      "cluster": "eas/LAPTOP-JU4M3I0E",
+      "events_in_scope": 3,
+      "events_read": 3,
+      "expected_events_present": 3,
+      "id": "eas-procdump-process-reflection",
+      "label_source": "file name (lsass with different pid, RtlCreateProcessReflection)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 3,
+        "source": "eas-procdump-process-reflection.evtx",
+        "truncated": false
+      },
+      "sha256": "7d160c1b636f8eb3642e9c2c15c941c136d9ecbf19116b18b19f981324d44e00",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "procdump LSASS dump through RtlCreateProcessReflection (clone)",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/sysmon_2x10_lsass_with_different_pid_RtlCreateProcessReflection.evtx"
+    },
+    {
+      "cluster": "eas/IEWIN7",
+      "events_in_scope": 1,
+      "events_read": 2,
+      "expected_events_present": 1,
+      "id": "eas-invoke-mimikatz-github",
+      "label_source": "file name (Invoke-Mimikatz hosted on GitHub)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 2,
+        "source": "eas-invoke-mimikatz-github.evtx",
+        "truncated": false
+      },
+      "sha256": "59c28ff11e4b9b329ee6b0859a5514f772913e95ef9ba8f94c46e02c4d78be17",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "Invoke-Mimikatz loaded from GitHub",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/sysmon_3_10_Invoke-Mimikatz_hosted_Github.evtx"
+    },
+    {
+      "cluster": "eas/IEWIN7",
+      "events_in_scope": 2,
+      "events_read": 33,
+      "expected_events_present": 2,
+      "id": "eas-babyshark-mimikatz-powershell",
+      "label_source": "file name (babyshark mimikatz powershell)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 33,
+        "source": "eas-babyshark-mimikatz-powershell.evtx",
+        "truncated": false
+      },
+      "sha256": "3747c33a60a32142bf4e30bf023f155b2c0d6e7a018bce8b7bafbd5aa7ec109c",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "BabyShark-style Mimikatz through PowerShell",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/babyshark_mimikatz_powershell.evtx"
+    },
+    {
+      "cluster": "eas/MSEDGEWIN10",
+      "events_in_scope": 3,
+      "events_read": 15,
+      "expected_events_present": 1,
+      "id": "eas-malseclogon",
+      "label_source": "file name (MalSeclogon)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 15,
+        "source": "eas-malseclogon.evtx",
+        "truncated": false
+      },
+      "sha256": "7f8651fa3ed49bb02a0760e3b4124e08aa0579d580395ea1b1c8c24332fce092",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "MalSeclogon LSASS handle abuse",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/tutto_malseclogon.evtx"
+    },
+    {
+      "cluster": "eas/MSEDGEWIN10",
+      "events_in_scope": 11,
+      "events_read": 20,
+      "expected_events_present": 2,
+      "id": "eas-ppldump-knowndll-hijack",
+      "label_source": "file name (ppl bypass ppldump)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 20,
+        "source": "eas-ppldump-knowndll-hijack.evtx",
+        "truncated": false
+      },
+      "sha256": "9ac47a1ab7ac5e899dede49a4ea3512f0d3628edb9605981fe78bc0aec6f296f",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "PPLdump bypass of LSASS protection (KnownDlls hijack)",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Credential%20Access/ppl_bypass_ppldump_knowdll_hijack_sysmon_security.evtx"
+    },
+    {
+      "cluster": "eas/MSEDGEWIN10",
+      "events_in_scope": 1,
+      "events_read": 6,
+      "expected_events_present": 1,
+      "id": "eas-byovd-zam64-ppldump",
+      "label_source": "file name (BYOV Zam64, credential access memdump)",
+      "license": "GPL-3.0",
+      "manifest": "datasets/attack/heldout_evtx_attack_samples.yaml",
+      "read": {
+        "parse_errors": 0,
+        "reader_errors": [],
+        "records": 6,
+        "source": "eas-byovd-zam64-ppldump.evtx",
+        "truncated": false
+      },
+      "sha256": "329b2a8c70d43789e03bad581e971c4f84aeb2852c5a7c960fa57454225e5199",
+      "source": "EVTX-ATTACK-SAMPLES",
+      "source_type": "public_attack",
+      "split": "heldout",
+      "technique": "T1003.001",
+      "title": "LSASS dump after a bring-your-own-vulnerable-driver bypass (Zemana ZAM64)",
+      "url": "https://raw.githubusercontent.com/sbousseaden/EVTX-ATTACK-SAMPLES/4ceed2f4706daf601c212a8f91c113dd85349a2c/Defense%20Evasion/DE_BYOV_Zam64_CA_Memdump_sysmon_7_10.evtx"
+    }
+  ],
+  "schema": "rulegate.report/1",
+  "settings": {
+    "confidence": 0.95,
+    "fp": {
+      "budget_per_10k": 2.0,
+      "group_window_s": 60,
+      "max_host_share": 0.5,
+      "max_new_alerts": 0,
+      "min_hosts": 3
+    },
+    "inconclusive_policy": "strict",
+    "must_not_alert": {
+      "max": 0
+    },
+    "recall": {
+      "min": 0.85,
+      "split": "heldout",
+      "unit": "cluster"
+    },
+    "regression": {
+      "max_lost": 0
+    }
+  },
+  "synthetic_only": false,
+  "title": "Suspicious Process Access To LSASS With Credential-Dumping Access Masks",
+  "verdict": "PASS"
+}

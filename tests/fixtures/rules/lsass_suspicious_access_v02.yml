@@ -1,0 +1,31 @@
+title: Suspicious Process Access To LSASS With Credential-Dumping Access Masks
+id: f9307c5e-a8f0-47dd-a11e-7c1a277833b3
+status: experimental
+description: |
+    Detects a process opening LSASS with an access mask typical of credential dumping
+    (memory read with query rights, or full access). Written for RuleGate v0.1 recall tests.
+references:
+    - https://attack.mitre.org/techniques/T1003/001/
+    - https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights
+author: Amal Karaoud
+date: 2026-12-05
+tags:
+    - attack.credential-access
+    - attack.t1003.001
+logsource:
+    category: process_access
+    product: windows
+detection:
+    selection:
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess:
+            - '0x1010'
+            - '0x1410'
+            - '0x1438'
+            - '0x143a'
+            - '0x1038'
+            - '0x1fffff'
+    condition: selection
+falsepositives:
+    - Security products, backup and monitoring agents that open LSASS
+level: high
