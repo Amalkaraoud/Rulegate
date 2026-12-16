@@ -205,26 +205,35 @@ def _changed_gate_inputs(base_ref: str, repo: Path, inputs: list[Path]) -> list[
 
 
 def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int,
-                      policy: str) -> None:
+                      policy: str, note: str = "") -> None:
     """One line per changed rule, in the report folder and the GitHub job summary.
 
     Verdicts are the gate's verdicts, never read back from exit codes: under the ``warn`` or
     ``fail`` policy an INCONCLUSIVE rule keeps its verdict and only its exit code changes.
     """
     from .verdict import worst
-    verdict = worst(r["verdict"] for r in rows).value
-    lines = [f"## RuleGate pull-request gate: {verdict} (exit code {worst_code}, policy {policy})", "",
-             "| Rule | Change | Verdict | Exit | Report |", "|---|---|---|---:|---|"]
-    for r in rows:
-        lines.append(f"| `{r['rule']}` | {r['change']} | **{r['verdict']}** | {r['exit_code']} | "
-                     f"{r['report'] or r['reason']} |")
+    if rows:
+        verdict = worst(r["verdict"] for r in rows).value
+        lines = [f"## RuleGate pull-request gate: {verdict} (exit code {worst_code}, policy {policy})", "",
+                 "| Rule | Change | Verdict | Exit | Report |", "|---|---|---|---:|---|"]
+        for r in rows:
+            lines.append(f"| `{r['rule']}` | {r['change']} | **{r['verdict']}** | {r['exit_code']} | "
+                         f"{r['report'] or r['reason']} |")
+    else:
+        # No gated rule changed: the gate does not apply, so the required check lets the change merge.
+        verdict = "PASS"
+        lines = [f"## RuleGate pull-request gate: nothing to gate (exit code {worst_code})", "",
+                 f"No gated rule changed since `{args.base_ref}`."]
+        if note:
+            lines += ["", note]
     text = "\n".join(lines) + "\n"
     if args.report_dir:
         folder = Path(args.report_dir)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "ci-summary.md").write_text(text, encoding="utf-8", newline="\n")
         data = {"schema": "rulegate.ci-summary/1", "base_ref": args.base_ref, "exit_code": worst_code,
-                "verdict": verdict, "inconclusive_policy": policy, "rules": rows}
+                "verdict": verdict, "inconclusive_policy": policy, "rules": rows,
+                "nothing_to_gate": not rows}
         (folder / "ci-summary.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8",
                                                 newline="\n")
         print(f"wrote {folder / 'ci-summary.md'}", file=sys.stderr)
@@ -234,6 +243,24 @@ def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, wors
             fh.write(text)
 
 
+def _print_plan(args: argparse.Namespace, folder: Path, changed: list[tuple[str, Path, Path | None]],
+                inputs: list[str]) -> int:
+    """``ci --plan``: what a gate run would look at, without reading any rule or dataset.
+
+    ``needs_data`` is true when at least one changed rule will be compared, so a workflow that is a
+    required status check can skip the dataset download on pull requests that change no rule.
+    """
+    root = Path(args.repo).resolve()
+    kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
+    rules = [{"rule": (p.relative_to(root) if p.is_relative_to(root) else p).as_posix(),
+              "change": kinds.get(status, status), "old_path": old.name if old else None}
+             for status, p, old in changed]
+    plan = {"schema": "rulegate.ci-plan/1", "base_ref": args.base_ref, "rules_dir": folder.as_posix(),
+            "rules": rules, "gate_inputs": inputs, "needs_data": any(status != "D" for status, _, _ in changed)}
+    print(json.dumps(plan, indent=2, sort_keys=True))
+    return 0
+
+
 def cmd_ci(args: argparse.Namespace) -> int:
     """Gate every rule changed since a base revision; exit with the worst code."""
     from .verdict import EXIT_FAIL
@@ -241,10 +268,17 @@ def cmd_ci(args: argparse.Namespace) -> int:
     folder = Path(args.rules_dir or (cfg.get("rules") or {}).get("gating", "rules"))
     changed = _changed_rules(args.base_ref, folder, Path(args.repo))
     inputs = _changed_gate_inputs(args.base_ref, Path(args.repo), _gate_inputs(cfg, args.config))
+    if args.plan:
+        return _print_plan(args, folder, changed, inputs)
+    from .gate import gate_settings
+    policy = args.inconclusive_policy or str(gate_settings(cfg)["inconclusive_policy"])
     if not changed:
         print(f"no rule changed under {folder.as_posix()} since {args.base_ref}: nothing to gate")
+        note = ""
         if inputs:
-            print(f"gate inputs changed ({', '.join(inputs)}): they apply from the next change; review them by hand")
+            note = f"gate inputs changed ({', '.join(inputs)}): they apply from the next change; review them by hand"
+            print(note)
+        _write_ci_summary([], args, 0, policy, note)
         return 0
     order = {0: 0, 3: 1, 1: 2, 2: 3}
     kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
@@ -281,10 +315,25 @@ def cmd_ci(args: argparse.Namespace) -> int:
         rows.append(row)
         if order[code] > order[worst_code]:
             worst_code = code
-    from .gate import gate_settings
-    policy = args.inconclusive_policy or str(gate_settings(cfg)["inconclusive_policy"])
     _write_ci_summary(rows, args, worst_code, policy)
     return worst_code
+
+
+def _expand_rule_paths(paths: list[str]) -> list[str]:
+    """Rule files named directly, plus the ``*.yml`` and ``*.yaml`` files of each folder named
+    (not recursive, like the gated folder). A folder without any rule file is a usage error; a
+    missing path is kept, so that it is reported as not found."""
+    out: list[str] = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_dir():
+            found = sorted([*p.glob("*.yml"), *p.glob("*.yaml")])
+            if not found:
+                raise UsageError(f"no rule file (*.yml, *.yaml) in folder {p}")
+            out += [str(f) for f in found]
+        else:
+            out.append(raw)
+    return out
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -293,7 +342,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if Path(args.config).is_file():
         extra = (_load_cfg(args.config).get("fields") or {}).get("extra") or []
     worst_code = 0
-    for r in args.rules:
+    for r in _expand_rule_paths(args.rules):
         text = read_rule_file(r)
         v = load_rule_version(Path(r).stem, Path(r).as_posix(), text, extra)
         if v.usable:
@@ -372,11 +421,19 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001 # reported as ERROR, never a PASS
                 failures += 1
                 print(f"ERROR      {s.id}: {exc}", file=sys.stderr)
-        from .corpora import fetch_asset
+        from .benign import Denominator
+        from .corpora import fetch_asset, read_prepared
+        denom = Denominator.from_config(cfg)
         for m in publics:
             for a in m.assets:
                 if args.split and a.split != args.split:
                     continue
+                try:
+                    read_prepared(a, _public_cache(cfg), denom)  # checked against the pin and the filter
+                    print(f"{'prepared':10} {a.id} (prepared file matches its pin; archive not needed)")
+                    continue
+                except Exception:  # noqa: BLE001,S110 # not prepared or stale: download the archive
+                    pass
                 try:
                     _path, status = fetch_asset(a, _public_cache(cfg), timeout=lim["timeout"],
                                                max_bytes=max(lim["max_bytes"], a.size or 0))
@@ -411,7 +468,7 @@ def cmd_datasets(args: argparse.Namespace) -> int:
                         print(f"ERROR      {a.id}: {exc}", file=sys.stderr)
     elif args.action == "prepare":
         from .benign import Denominator
-        from .corpora import DEFAULT_MAX_EXTRACT_BYTES, prepare_asset
+        from .corpora import DEFAULT_MAX_EXTRACT_BYTES, prepare_asset, read_prepared
         denom = Denominator.from_config(cfg)
         max_extract = int(float((cfg.get("datasets") or {}).get("max_extract_mb", DEFAULT_MAX_EXTRACT_BYTES / 2**20))
                           * 2**20)
@@ -419,6 +476,13 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             for a in m.assets:
                 if args.split and a.split != args.split:
                     continue
+                if not (Path(_public_cache(cfg)) / "archives" / a.file).exists():
+                    try:  # restored from a cache, archive deleted: nothing to redo if it matches the pin
+                        meta, _ = read_prepared(a, _public_cache(cfg), denom)
+                        print(f"up to date {a.id}: {meta['eligible']} eligible (prepared file matches its pin)")
+                        continue
+                    except Exception:  # noqa: BLE001,S110 # fall through: prepare_asset reports the problem
+                        pass
                 try:
                     meta = prepare_asset(a, _public_cache(cfg), denom, max_extract_bytes=max_extract)
                     note = " (reader stopped early: see report)" if meta["read"]["truncated"] else ""
@@ -678,6 +742,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-ref", required=True, help="Git revision to compare against, e.g. origin/main")
     p.add_argument("--rules-dir", help="folder of gated rules (default: rules.gating in the config)")
     p.add_argument("--repo", default=".", help="Git work tree (default .)")
+    p.add_argument("--plan", action="store_true",
+                   help="print the changed rules and gate inputs as JSON and exit 0, reading no rule or "
+                        "dataset (needs_data tells a workflow whether to download the datasets)")
     _verdict_options(p)
 
     p = sub.add_parser("report", help="render a saved JSON result in another format")
