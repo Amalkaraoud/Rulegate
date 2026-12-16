@@ -45,6 +45,9 @@ class Scenario:
     change: Callable[[Repo, Path], None]
     expected: str
     policy: str = "strict"
+    # A second commit on the same branch, gated again: a pull request fixed after a red check.
+    fix: Callable[[Repo, Path], None] | None = None
+    expected_after_fix: str | None = None
 
 
 class Repo:
@@ -75,6 +78,10 @@ def _new_rule(data: Path) -> str:
             .replace("(backup agent filtered)", "(new rule, quiet on benign data)"))
 
 
+def _docs_only(r: Repo, d: Path) -> None:
+    r.write("README.md", (r.path / "README.md").read_text(encoding="utf-8") + "\nA documentation-only change.\n")
+
+
 def _rename_and_tighten(r: Repo, d: Path) -> None:
     r.git("mv", "rules/lsass.yml", "rules/lsass_credential_masks.yml")
     r.write("rules/lsass_credential_masks.yml", _rule(d, "tighten-backup-agent"))
@@ -96,6 +103,23 @@ def _broaden(r: Repo, d: Path) -> None:
     r.write("rules/lsass.yml", _rule(d, "broaden-new-benign-alerts"))
 
 
+def _excessive_noise(r: Repo, d: Path) -> None:
+    r.write("rules/lsass.yml", _rule(d, "broaden-excessive-noise"))
+
+
+def _add_silent_rule(r: Repo, d: Path) -> None:
+    r.write("rules/lsass_wrong_mask.yml", _rule(d, "new-rule-silent"))
+
+
+def _retire(r: Repo, d: Path) -> None:
+    r.write("rules/lsass_copy.yml", (r.path / "rules" / "lsass_copy.yml").read_text(encoding="utf-8")
+            .replace("status: test", "status: deprecated"))
+
+
+def _restore_mask(r: Repo, d: Path) -> None:
+    r.write("rules/lsass.yml", _rule(d, "tighten-backup-agent"))
+
+
 def _delete(r: Repo, d: Path) -> None:
     r.git("rm", "-q", "rules/lsass_copy.yml")
 
@@ -112,21 +136,34 @@ def _relax_own_gate(r: Repo, d: Path) -> None:
 
 
 SCENARIOS = (
+    Scenario("0-pass-no-rule-change", "Edit the README only: nothing to gate, the required check passes",
+             _docs_only, "PASS"),
     Scenario("1-pass-rename-and-tighten",
              "Rename lsass.yml and filter the backup agent: no detection lost, no new benign alert",
              _rename_and_tighten, "PASS"),
     Scenario("2-fail-lost-detection", "Drop the full-access mask: the procdump scenario is no longer detected",
              _drop_mask, "FAIL"),
+    Scenario("2b-fail-then-fixed",
+             "Drop the full-access mask (FAIL), then a second commit restores it and filters the backup agent",
+             _drop_mask, "FAIL", fix=_restore_mask, expected_after_fix="PASS"),
+    Scenario("2c-fail-excessive-noise",
+             "Add 0x1001: 72 new benign alerts, a rate above the false-positive budget even on its lower bound",
+             _excessive_noise, "FAIL"),
     Scenario("3-error-syntax", "Break the YAML of a gated rule", _break_yaml, "ERROR"),
     Scenario("4-inconclusive-new-rule",
              "Add a new rule: judged on its own evidence, which synthetic data cannot provide", _add_rule,
              "INCONCLUSIVE"),
-    Scenario("5a-noise-strict", "Broaden the rule: 2 new alerts on benign data, policy strict", _broaden,
+    Scenario("4b-fail-new-silent-rule",
+             "Add a new rule whose mask no attack scenario shows: silent on every applicable scenario",
+             _add_silent_rule, "FAIL"),
+    Scenario("5a-noise-strict", "Broaden the rule: 1 new alert on benign data, policy strict", _broaden,
              "INCONCLUSIVE"),
     Scenario("5b-noise-fail", "Same change, policy fail", _broaden, "INCONCLUSIVE", "fail"),
     Scenario("5c-noise-warn", "Same change, policy warn", _broaden, "INCONCLUSIVE", "warn"),
     Scenario("6a-fail-delete-gated-rule", "Delete a gated rule", _delete, "FAIL"),
     Scenario("6b-fail-disable-by-rename", "Rename a gated rule to lsass_copy.yml.disabled", _disable, "FAIL"),
+    Scenario("6c-fail-retire-by-status", "Set status: deprecated on a gated rule (pipelines skip it)", _retire,
+             "FAIL"),
     Scenario("7-fail-relax-own-gate",
              "Lose a detection and raise regression.max_lost in rulegate.yaml in the same change",
              _relax_own_gate, "FAIL"),
@@ -180,6 +217,19 @@ def run_ci(repo: Repo, reports: Path, policy: str) -> tuple[int, str]:
     return code, (stdout.getvalue() + stderr.getvalue()).strip()
 
 
+def _gate(repo: Repo, out: Path, s: Scenario, slug: str, story: str, expected: str) -> dict[str, object]:
+    reports = out / "reports" / slug
+    code, log = run_ci(repo, reports, s.policy)
+    summary = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    verdict = str(summary["verdict"])  # the gate's verdict; the exit code depends on the policy
+    want = expected_exit(expected, s.policy)
+    return {"scenario": slug, "story": story, "policy": s.policy, "expected": expected,
+            "verdict": verdict, "exit_code": code, "expected_exit": want,
+            "ok": verdict == expected and code == want,
+            "merge_allowed_if_required": code == 0,
+            "rules": summary["rules"], "log": log}
+
+
 def run(out: Path, fictive: bool = True) -> int:
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty: choose a new folder")
@@ -190,16 +240,13 @@ def run(out: Path, fictive: bool = True) -> int:
         s.change(repo, out / "data")
         repo.git("add", "-A")
         repo.git("commit", "-q", "-m", f"demo: {s.story}")
-        reports = out / "reports" / s.slug
-        code, log = run_ci(repo, reports, s.policy)
-        summary = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
-        verdict = str(summary["verdict"])  # the gate's verdict; the exit code depends on the policy
-        want = expected_exit(s.expected, s.policy)
-        rows.append({"scenario": s.slug, "story": s.story, "policy": s.policy, "expected": s.expected,
-                     "verdict": verdict, "exit_code": code, "expected_exit": want,
-                     "ok": verdict == s.expected and code == want,
-                     "merge_allowed_if_required": code == 0,
-                     "rules": summary["rules"], "log": log})
+        rows.append(_gate(repo, out, s, s.slug, s.story, s.expected))
+        if s.fix is not None and s.expected_after_fix is not None:
+            s.fix(repo, out / "data")
+            repo.git("add", "-A")
+            repo.git("commit", "-q", "-m", "demo: fix the regression found by the gate")
+            rows.append(_gate(repo, out, s, f"{s.slug}/after-fix", "Second commit on the same branch: the fix",
+                              s.expected_after_fix))
         repo.git("checkout", "-q", "main")
     _write_summary(out, rows)
     return 0 if all(r["ok"] for r in rows) else 2
