@@ -1,4 +1,4 @@
-# Benchmarks (v0.3, updated for 0.3.1)
+# Benchmarks (v0.3, updated for 0.3.1 and 0.4)
 
 Measured on 2026-12-15 on a Linux container with 4 vCPU (Intel Xeon, 2.3 GHz) and 15 GB of RAM,
 Python 3.13, warm file cache. Time is wall-clock; memory is the peak resident set size of the
@@ -13,13 +13,49 @@ RuleGate process. These are single runs, so treat differences under about 10 % a
 | `rulegate evaluate` (22 scenarios, 7,401 benign test events) | 15.5 s | 1.6 GB | 1 (benign rate FAIL) |
 | `rulegate compare` baseline vs candidate, full data | 15.1 s | 1.6 GB | 0 |
 | `rulegate datasets prepare` (7 benign archives, 621 MB) | 129 s | 33 MB | 0 |
-| Test suite (`pytest`, 392 tests in 0.3.1, without coverage) | about 38 s | | 0 |
-| Mutation check (34 mutants in 0.3.1) | about 110 s | | 0 |
+| Test suite (`pytest`, 467 tests in 0.4.0, without coverage) | about 44 s | | 0 |
+| Mutation check (44 mutants in 0.4.0) | about 140 s | | 0 |
 
 Where the time goes: in `evaluate` and `compare`, loading the seven OTRF compound campaigns
 (22,000 to 32,000 in-scope events each, after the Sysmon channel filter) into SQLite dominates;
 rule conversion and queries take milliseconds. `prepare` streams each EVTX file and keeps only
 EID 10 events to LSASS, which is why its memory stays low.
+
+## Engine scaling, 1,000 to 1,000,000 events (0.4)
+
+`tools/benchmark.py` measures the engine alone (`load_events`, `convert_rule`, `run_rule` with
+`rules/rulegate/lsass_suspicious_access.yml`) on synthetic EID 10 events, each size in a fresh
+process so that its peak memory is its own. Ten percent of the events match the rule, and the
+tool checks that the number of alerts is exactly one tenth of the events at every size.
+Measured on 2026-12-15 on the machine above, Python 3.13, two runs (range shown when they differ),
+query time is the median of five runs:
+
+| Events | Alerts | Load | Convert | Query | Peak memory |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 100 | 0.01 s | 8 ms | 1 ms | 36 MB |
+| 15,000 | 1,500 | 0.09 s | 7 to 9 ms | 8 ms | 49 MB |
+| 100,000 | 10,000 | 0.61 to 0.80 s | 8 ms | 58 to 67 ms | 127 to 128 MB |
+| 1,000,000 | 100,000 | 6.3 to 6.5 s | 8 ms | 0.59 to 0.63 s | 957 MB |
+
+What this shows:
+
+- **Time grows linearly.** Loading costs about 6.5 µs per event and a query about 0.6 µs per
+  event; converting the rule does not depend on the data.
+- **Memory grows linearly too, about 0.9 KB per loaded event** above a base of about 35 MB.
+  `load_events` keeps every event as a Python dictionary until the SQLite table is built, and
+  the table lives in memory. One million events fit on a 16 GB machine; ten million would need
+  about 9 GB by extrapolation (not measured), which a CI runner does not have.
+- **The count is exact at every size**: no event is lost or counted twice at scale.
+
+Not covered: reading EVTX or JSON files, the statistics, and the reports. The 1.6 GB of a full
+`evaluate` on the public data is larger than this engine cost for the same number of in-scope
+events; it is not explained by this benchmark and has not been profiled. A size limit on loaded
+events (audit item 1.4i) is still open: the measured slope lets one be set from the memory
+available: about one million events per GB.
+
+```
+python tools/benchmark.py --sizes 1000,15000,100000,1000000 --out bench
+```
 
 ## Event identity (0.3.1)
 

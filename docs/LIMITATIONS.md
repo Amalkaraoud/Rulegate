@@ -1,10 +1,12 @@
-# Known limitations (v0.3.1)
+# Known limitations (v0.4)
 
 - **One behaviour.** Only Sysmon EID 10 accesses to LSASS (T1003.001) are covered by scenarios,
   labels and field validation. Other techniques need their own scenarios and labels.
 - **No validated benign data.** The public benign corpus (EVTX baseline) is `presumed_benign`:
   RuleGate can report its alert counts but never a false-positive PASS on it. It is also
-  dominated by a few noisy tools (Process Explorer, an antivirus installer) on 7 hosts.
+  dominated by a few noisy tools (Process Explorer, an antivirus installer) on 7 hosts. No
+  corpus has yet been reviewed under docs/BENIGN_CORPUS_PROTOCOL.md, and RuleGate checks that a
+  review record exists and is unchanged, not that the review was done well.
 - **Few independent clusters.** 16 held-out scenarios come from 9 clusters. With so few clusters,
   even 9/9 detected gives a 95 % lower bound of 0.717, so a recall PASS at 0.85 is out of reach
   on this data. More clusters, not more scenarios from the same lab, would narrow the bound.
@@ -21,7 +23,9 @@
   report counts the rules evaluated, but no multiple-comparison correction is applied.
 - **Sigma subset.** Rules run through the pySigma SQLite backend. Correlation rules, aggregations
   and backend-specific modifiers are not evaluated. Results describe the rule's logic on Sysmon
-  fields, not the behaviour of a given SIEM.
+  fields, not the behaviour of a given SIEM. A SIEM that compares strings case-sensitively can
+  lose an exclusion that RuleGate measures (docs/SIEM_ADAPTERS.md section 1); no SIEM parity
+  has been measured on a real installation.
 - **The rule-validation workflow has not run on GitHub.** The project CI (quality, tests on
   Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13, package, secret scan) ran green
   on GitHub for commit 36e231b (run 49617535321, 2026-12-15). The composite action and the
@@ -31,18 +35,29 @@
 - **A red check does not block a merge by itself.** A failing workflow blocks a merge only if
   the branch is protected and the check is a required status check. The main branch of this
   repository is not protected (checked through the GitHub API on 2026-12-15).
+- **A pull request runs its own copy of the workflow.** With the `pull_request` trigger, a pull
+  request can edit the RuleGate job's options (policy, configuration path). RuleGate cannot detect
+  this from inside the job; only a code-owner review of `.github/` and of the gate inputs controls
+  it (docs/BRANCH_PROTECTION.md, section 4). RuleGate itself fails a change that edits gated rules
+  together with the configuration or a manifest, but not one that edits the workflow.
 - **Windows.** The test suite runs on Windows Server 2025 in CI. Tests that call Windows
   PowerShell 5.1 (`lab/`) are skipped on Linux.
 - **Zip archives** are decompressed as a stream without a decompressed-size limit; they are pinned by
   SHA-256 (see THREAT_MODEL.md).
 - **Memory.** Each scenario's events are loaded into an in-memory SQLite table. A `compare` over
   the full public data takes about 15 s and peaks at about 1.6 GB of memory (measured, see
-  BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. Very large corpora
-  would need on-disk tables or streaming queries.
-- **New rules are judged relative to nothing by default.** With `gate.new_rule: differential`
-  (the default, unchanged from v0.3.0) a rule with no baseline goes through the differential
-  checks against an empty baseline: a new rule that alerts on nothing passes them. Set
-  `gate.new_rule: absolute` to make recall and false-positive bounds gate new rules.
+  BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. The engine needs
+  about 0.9 KB per loaded event (957 MB at one million, measured), and nothing caps the number of
+  events loaded. Corpora of several million events would need on-disk tables or streaming queries.
+- **New rules need real evidence to pass.** Since 0.4 a rule with no baseline is judged on its
+  own absolute checks (`gate.new_rule: absolute`). On the public data shipped today no new rule
+  can reach PASS: the benign corpus is `presumed_benign` and the held-out recall needs at least
+  19 independent clusters at `recall.min: 0.85`. New rules are therefore INCONCLUSIVE (strict:
+  exit 3) until validated benign data and more held-out clusters exist. That is the intended
+  outcome, not a defect. `gate.new_rule: differential` restores the 0.3 behaviour, under which a
+  silent new rule passes.
+- **"Silent" means silent on every applicable scenario.** A rule that misses some labelled
+  scenarios is judged by the recall bounds, not by the silence check (METHODOLOGY 2.1).
 - **Event identity is per run.** Alerts are de-duplicated by the row number each input event gets
   when loaded, so overlapping `condition` items count an event once. Two identical events in the
   input stay two events; de-duplication of repeated records (same host and `EventRecordID`) is

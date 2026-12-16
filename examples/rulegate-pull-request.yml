@@ -2,12 +2,11 @@
 # Amalkaraoud/Rulegate to a full commit SHA you have reviewed.
 name: RuleGate
 
+# No `paths:` filter: when this job is a required status check, a pull request that the filter
+# skips would wait for the check forever and could never merge. `rulegate ci` exits 0 with
+# "nothing to gate" when no gated rule changed, so running on every pull request costs little.
 on:
   pull_request:
-    paths:
-      - "rules/**"
-      - "rulegate.yaml"
-      - "datasets/**"
 
 permissions:
   contents: read

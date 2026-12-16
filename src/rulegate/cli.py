@@ -172,6 +172,38 @@ def _changed_rules(base_ref: str, folder: Path, repo: Path) -> list[tuple[str, P
     return sorted(out, key=lambda item: item[1].as_posix())
 
 
+def _gate_inputs(cfg: dict[str, Any], config: str) -> list[Path]:
+    """The files that decide how a rule is judged: the configuration and every manifest it names.
+
+    Scenario and benign data files are pinned by SHA-256 in the manifests, so a change to them
+    needs a manifest change too.
+    """
+    benign = cfg.get("benign") or {}
+    names = [config, *(cfg.get("manifests") or []), *(benign.get("public_manifests") or []),
+             *(benign.get("jsonl_manifests") or []), *(benign.get("manifests") or [])]
+    return [Path(str(n)) for n in names]
+
+
+def _changed_gate_inputs(base_ref: str, repo: Path, inputs: list[Path]) -> list[str]:
+    """Gate inputs inside the repository that differ from ``base_ref`` (paths relative to its root).
+
+    A pull request that changes a rule and, at the same time, the configuration or the evidence it
+    is judged on can relax its own gate (raise a limit, drop the scenario it no longer detects).
+    Inputs outside the repository are not under the pull request's control and are ignored.
+    """
+    top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True, encoding="utf-8", check=False)
+    root = Path(top.stdout.strip()).resolve()
+    diff = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z",
+                           f"{base_ref}...HEAD"],
+                          capture_output=True, text=True, encoding="utf-8", check=False)
+    if top.returncode != 0 or diff.returncode != 0:
+        raise UsageError(f"git diff against {base_ref!r} failed: {diff.stderr.strip()}")
+    changed = {t for t in diff.stdout.split("\0") if t}
+    wanted = {p.resolve().relative_to(root).as_posix() for p in inputs if p.resolve().is_relative_to(root)}
+    return sorted(changed & wanted)
+
+
 def _write_ci_summary(rows: list[dict[str, Any]], args: argparse.Namespace, worst_code: int,
                       policy: str) -> None:
     """One line per changed rule, in the report folder and the GitHub job summary.
@@ -208,13 +240,25 @@ def cmd_ci(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
     folder = Path(args.rules_dir or (cfg.get("rules") or {}).get("gating", "rules"))
     changed = _changed_rules(args.base_ref, folder, Path(args.repo))
+    inputs = _changed_gate_inputs(args.base_ref, Path(args.repo), _gate_inputs(cfg, args.config))
     if not changed:
         print(f"no rule changed under {folder.as_posix()} since {args.base_ref}: nothing to gate")
+        if inputs:
+            print(f"gate inputs changed ({', '.join(inputs)}): they apply from the next change; review them by hand")
         return 0
     order = {0: 0, 3: 1, 1: 2, 2: 3}
     kinds = {"A": "added", "M": "modified", "R": "renamed", "C": "copied", "D": "deleted", "T": "type changed"}
     worst_code = 0
     rows: list[dict[str, Any]] = []
+    if inputs:
+        # Fail closed: the rules below would be judged by inputs the same change rewrote.
+        reason = ("gate inputs changed in the same change as gated rules; merge the gate change "
+                  "first, then the rules")
+        print(f"FAIL   gate inputs changed ({', '.join(inputs)}): {reason}")
+        for name in inputs:
+            rows.append({"rule": name, "change": "gate inputs", "old_path": None, "report": None,
+                         "reason": reason, "verdict": "FAIL", "exit_code": EXIT_FAIL})
+        worst_code = EXIT_FAIL
     for status, path, old_path in changed:
         rel_path = path.relative_to(Path(args.repo).resolve()) if path.is_relative_to(
             Path(args.repo).resolve()) else path

@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import tarfile
+from pathlib import Path
 
 import pytest
 import yaml
@@ -147,9 +148,10 @@ def test_missing_config_and_empty_gating_folder(tmp_path, capsys):
 
 def test_evaluate_default_gating_folder_and_dev(demo_dir, tmp_path):
     _out, cfg = demo_dir
-    assert run(cfg, "evaluate", "--report-dir", str(tmp_path / "r")) == 2  # synthetic: recall ERROR
+    # Synthetic data: recall INCONCLUSIVE (missing evidence, 0.3: ERROR), false positives FAIL.
+    assert run(cfg, "evaluate", "--report-dir", str(tmp_path / "r")) == 1
     assert (tmp_path / "r" / "evaluate.html").exists()
-    assert run(cfg, "evaluate", "--dev") == 2
+    assert run(cfg, "evaluate", "--dev") == 3  # no dev scenario: nothing to judge (0.3: ERROR)
     assert run(cfg, "evaluate", "--format", "pdf", "--report-dir", str(tmp_path / "x")) == 2
 
 
@@ -423,3 +425,59 @@ def test_ci_summary_names_the_policy_set_in_the_configuration(demo_dir, tmp_path
                "--report-dir", str(reports), "--format", "json") == 0
     summary = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
     assert (summary["verdict"], summary["inconclusive_policy"]) == ("INCONCLUSIVE", "warn")
+
+
+def _repo_with_gate_config(out, cfg, tmp_path):
+    """A detection repository that keeps its RuleGate configuration and attack manifest under Git."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    data = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    manifest = repo / "datasets" / "attack.yaml"
+    data["manifests"] = [str(manifest)]
+    files = {"rules/lsass.yml": (out / "rules" / "baseline.yml").read_text(),
+             "datasets/attack.yaml": Path(cfg.parent / "attack-manifest.yaml").read_text(encoding="utf-8"),
+             "rulegate.yaml": yaml.safe_dump(data)}
+    _git, commit = _git_repo(repo, files)
+    return repo, data, commit
+
+
+def test_ci_fails_when_a_change_relaxes_its_own_gate(demo_dir, tmp_path, capsys):
+    # v0.4: the same pull request lost a detection and raised regression.max_lost, and passed.
+    out, cfg = demo_dir
+    repo, data, commit = _repo_with_gate_config(out, cfg, tmp_path)
+    args = ["ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+            "--report-dir", str(tmp_path / "r"), "--format", "json"]
+    relaxed = {**data, "gate": {**(data.get("gate") or {}), "regression": {"max_lost": 5}}}
+    commit({"rules/lsass.yml": (out / "rules" / "drop-full-access-mask.yml").read_text(),
+            "rulegate.yaml": yaml.safe_dump(relaxed)})
+    capsys.readouterr()
+    assert run(repo / "rulegate.yaml", *args) == 1
+    assert "gate inputs changed" in capsys.readouterr().out
+    summary = json.loads((tmp_path / "r" / "ci-summary.json").read_text(encoding="utf-8"))
+    assert summary["verdict"] == "FAIL"
+    row = next(r for r in summary["rules"] if r["change"] == "gate inputs")
+    assert (row["verdict"], row["exit_code"], row["rule"]) == ("FAIL", 1, "rulegate.yaml")
+
+
+def test_ci_fails_when_a_change_edits_an_attack_manifest_and_a_rule(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo, _data, commit = _repo_with_gate_config(out, cfg, tmp_path)
+    manifest = yaml.safe_load((repo / "datasets" / "attack.yaml").read_text(encoding="utf-8"))
+    manifest["scenarios"] = [s for s in manifest["scenarios"] if "procdump" not in s["id"]]  # hide the loss
+    commit({"rules/lsass.yml": (out / "rules" / "drop-full-access-mask.yml").read_text(),
+            "datasets/attack.yaml": yaml.safe_dump(manifest)})
+    capsys.readouterr()
+    assert run(repo / "rulegate.yaml", "ci", "--base-ref", "base", "--repo", str(repo),
+               "--rules-dir", str(repo / "rules")) == 1
+    assert "datasets/attack.yaml" in capsys.readouterr().out
+
+
+def test_ci_gate_input_change_alone_gates_nothing_but_says_so(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo, data, commit = _repo_with_gate_config(out, cfg, tmp_path)
+    commit({"rulegate.yaml": yaml.safe_dump({**data, "gate": {"inconclusive_policy": "warn"}})})
+    capsys.readouterr()
+    assert run(repo / "rulegate.yaml", "ci", "--base-ref", "base", "--repo", str(repo),
+               "--rules-dir", str(repo / "rules")) == 0
+    printed = capsys.readouterr().out
+    assert "nothing to gate" in printed and "rulegate.yaml" in printed and "review" in printed

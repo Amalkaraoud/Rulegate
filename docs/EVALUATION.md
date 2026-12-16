@@ -75,6 +75,12 @@ establish it, whatever the hit rate), or that it is quiet on real workstations (
 test data is dominated by Process Explorer and an antivirus installer, both of which open LSASS
 with full access).
 
+Why the same revision removed 78 % of the benign alerts on dev and 0.9 % on test is analysed in
+[research/GAP_ANALYSIS.md](research/GAP_ANALYSIS.md): the revision removes every alert from the
+components it targets on both splits and nothing else, and the gap comes from the mix of
+processes in each split.
+
+
 ## 3. SigmaHQ rules on the same data
 
 Thirteen SigmaHQ `process_access` rules targeting LSASS were downloaded from the SigmaHQ

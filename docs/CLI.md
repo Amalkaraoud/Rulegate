@@ -54,9 +54,10 @@ The baseline has one of three statuses, recorded as `baseline_status` in the JSO
 A Git failure (unknown revision, unreadable object, a directory at that path) is an ERROR,
 never a new rule (v0.3.1; v0.3.0 read any `git show` failure as a new rule, and an invalid
 baseline with a silent candidate as PASS). `gate.new_rule` sets the policy for new rules:
-`differential` (default) runs the differential checks against an empty baseline, so a new rule
-that alerts on nothing passes them; `absolute` makes the recall and false-positive bounds
-gating checks for new rules.
+`absolute` (default since 0.4) judges the new rule on its own silence, `must_not_alert`,
+recall and false-positive checks; `differential` (the 0.3 default) runs the differential checks
+against an empty baseline, so a new rule that alerts on nothing passes them. Existing rules are
+always compared with their baseline (docs/METHODOLOGY.md, section 2.1).
 
 ### `ci`: every changed rule since a base revision
 
@@ -73,6 +74,10 @@ No change exits 0. Reports are written as `compare-<rule>.*` in `--report-dir`, 
 `ci-summary.md` and `ci-summary.json` listing every changed rule, its change, verdict and exit
 code (deletions included), the overall verdict and the INCONCLUSIVE policy in force. Verdicts are
 the gate's own: under `warn` an INCONCLUSIVE rule shows INCONCLUSIVE with exit 0, never PASS.
+A change that modifies gated rules **and** a gate input (the configuration file, or an attack or
+benign manifest it names, when they are inside the repository) is a FAIL, listed with change
+`gate inputs`: the rules would otherwise be judged by limits or scenarios the same change rewrote.
+A gate-input change alone gates nothing, exits 0 and is reported for review by hand.
 `--github-summary` appends the same table to the job summary. Fetch
 the base history first (`actions/checkout` with `fetch-depth: 0`).
 
@@ -161,7 +166,7 @@ when every case reaches its expected verdict, 2 otherwise. Offline and determini
 
 These implement the frozen protocol in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md) for data you
 collect yourself in a lab. They are kept, tested, and use the same bounds-based statuses as v0.3
-(see METHODOLOGY §2.1).
+(see METHODOLOGY §2.2).
 
 | Command | Purpose |
 |---|---|
@@ -182,7 +187,7 @@ those of the shipped `rulegate.yaml`:
 |---|---|---|
 | `gate.confidence` | 0.95 | one-sided confidence of every bound |
 | `gate.inconclusive_policy` | strict | exit code mapping for INCONCLUSIVE |
-| `gate.new_rule` | differential | `differential` or `absolute`: how a rule without baseline is judged |
+| `gate.new_rule` | absolute | `absolute` or `differential`: how a rule without baseline is judged (0.3 default: differential) |
 | `gate.recall.min` | 0.85 | target recall, judged on the lower bound |
 | `gate.recall.unit` | cluster | `cluster` or `scenario`; cluster counts independent hosts or campaigns |
 | `gate.recall.split` | heldout | split used for recall outside `--dev` |

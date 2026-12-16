@@ -2,6 +2,75 @@
 
 All notable changes are listed here. Dates are in UTC.
 
+## 0.4.0 (unreleased, prepared 2026-12-15)
+
+### Changed
+
+- **New rules are judged on their own evidence by default.** `gate.new_rule` now defaults to
+  `absolute`: a rule with no baseline version passes only on its own silence,
+  `must_not_alert`, recall and false-positive checks. In 0.3 a new rule was compared with an
+  empty baseline, so a rule that alerts on nothing passed. `gate.new_rule: differential` keeps
+  the old behaviour. Existing rules keep the differential gate.
+- **Decision policy (METHODOLOGY 2.1).** PASS only on sufficient data with every check passing.
+  FAIL on silence across every applicable labelled scenario, on a broken mandatory check or on
+  a false-positive rate above budget on its lower bound. INCONCLUSIVE on missing,
+  unrepresentative or uncertain data. ERROR on an invalid rule, configuration, data or run.
+- **A change may not relax its own gate.** `rulegate ci` fails a change that modifies gated rules
+  together with the configuration file or an attack or benign manifest inside the repository.
+  In 0.3 a pull request that lost a detection and raised `regression.max_lost` in the same
+  commit passed with exit 0, and so did one that removed the scenario it no longer detected.
+- **Missing evidence is never a PASS.** `must_not_alert` with no labelled background event and
+  regression with no applicable scenario are INCONCLUSIVE (0.3: PASS). Recall with no labelled
+  public scenario is INCONCLUSIVE (0.3: ERROR).
+- **`validated_benign` needs evidence.** A public or JSON-lines manifest that declares
+  `validated_benign` must carry a `validation` block (reviewer, date, method, review record and
+  its SHA-256); otherwise the run stops with ERROR. In 0.3 one manifest line was enough for a
+  false-positive PASS. The lab corpus is unchanged.
+
+### Added
+
+- `silence` check: FAIL when a rule raises no expected alert on any applicable labelled
+  scenario; INCONCLUSIVE when no scenario applies, or when the silence is explained only by
+  fields absent from the data.
+- Scenarios whose expected events are absent from the data, or that lack a field the rule reads,
+  are left out of recall whatever the outcome and listed under `not_applicable`. On the public
+  data shipped today no figure changes.
+- `must_not_alert_events` per scenario and `labelled_events` per check in the JSON report.
+- `tools/branch_protection.py` and docs/BRANCH_PROTECTION.md: a repository ruleset for the
+  default branch (no deletion, no force push, signed commits, pull request merged with a merge
+  commit, required GitHub Actions checks on an up-to-date branch, no bypass). Dry run unless
+  `--apply --confirm OWNER/REPO`; the written ruleset is read back and compared.
+- The example pull-request workflow has no `paths:` filter: a required check that a filter skips
+  keeps a pull request waiting forever.
+- `tools/benchmark.py`: engine time and peak memory at 1,000 to 1,000,000 synthetic events, each
+  size in its own process, with an exact alert-count check (docs/BENCHMARKS.md: linear, about
+  0.9 KB and 7 µs per loaded event, 957 MB at one million events).
+- docs/research/GAP_ANALYSIS.md and `tools/benign_breakdown.py`: the dev/test gap of the v0.3
+  revision (−78.33 % against −0.86 %) is a difference in the mix of processes, not overfitting:
+  the excluded components lose every alert on both splits and nothing else changes.
+- `tools/pr_demo.py` and docs/PR_DEMO.md: a local detection repository on synthetic data, one
+  branch per scenario (PASS, lost detection, syntax error, new rule, noise under each policy,
+  deletion, disabling rename, gate relaxed in the same change), gated by `rulegate ci` with
+  Markdown, JSON, HTML, SARIF and summary reports, and a check of every expected verdict.
+- docs/BENIGN_CORPUS_PROTOCOL.md: independence, review method, record template, data handling
+  and the open dual-use decision for the next benign corpus.
+- `tools/siem_parity.py` and docs/SIEM_ADAPTERS.md: verified conversion commands for Splunk,
+  Lucene and ES|QL, and a parity test that joins the engine's alerts with a SIEM's exports on
+  (Computer, EventRecordID). Measured: if the exclusion list is compared case-sensitively, the
+  v0.3 revision brings no reduction (dev 120, test 6,315). No real SIEM has been validated.
+- docs/research/SYSMON_EID1_STUDY.md and `tools/event_inventory.py`: an EID 1 gate is postponed.
+  The public data gives labelled EID 1 evidence in 5 held-out clusters; recall PASS needs 19.
+
+### Fixed
+
+- `tools/benign_breakdown.py` outside a Git work tree printed a traceback; it now reports the
+  error and exits 2.
+- `tools/benchmark.py` did not pass `mypy --strict` for Windows (`resource.getrusage` does not
+  exist there) and called the Windows memory functions without argument or return types, so a
+  64-bit process handle could be truncated. `peak_rss_mb()` now branches explicitly on `sys.platform`: the peak working set
+  from `GetProcessMemoryInfo` on Windows, `getrusage` elsewhere. The CI runs mypy for Windows and
+  macOS as well as Linux.
+
 ## 0.3.1 (unreleased, prepared 2026-12-15)
 
 Reliability patch. Each defect below was reproduced on 0.3.0 before being fixed, and has

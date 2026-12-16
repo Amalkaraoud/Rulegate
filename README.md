@@ -15,7 +15,7 @@ rule, and answers five questions with evidence:
 4. Can continuous integration accept the change (exit code)?
 5. Can anyone reproduce and audit the decision (pinned inputs, versioned JSON, SARIF)?
 
-Version 0.3.1. Scope today: Windows Sysmon process-access events (EID 10) aimed at LSASS
+Version 0.4.0. Scope today: Windows Sysmon process-access events (EID 10) aimed at LSASS
 (MITRE ATT&CK T1003.001). Status: research prototype, evaluated on public data only. The
 project CI runs on GitHub (Ubuntu and Windows, Python 3.11 to 3.13); the rule-validation
 workflow for pull requests has been simulated locally but not yet run on GitHub.
@@ -136,7 +136,10 @@ Two different kinds of CI are involved, and only the second one judges rules:
 
 A red RuleGate check blocks a merge only when the target branch is protected and the check is
 listed as a required status check (repository settings, branch protection or rulesets);
-otherwise it is only a signal.
+otherwise it is only a signal. [docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md) explains
+the difference and `tools/branch_protection.py` applies the protection (dry run unless `--apply`).
+[docs/PR_DEMO.md](docs/PR_DEMO.md) runs ten pull-request scenarios locally on synthetic data
+(`tools/pr_demo.py`) and shows which ones a required check would block.
 
 ## Verdicts and exit codes
 
@@ -191,10 +194,11 @@ scenarios from 9 clusters cannot establish recall at 0.85. Details and the exact
 
 ## Quality checks
 
-Run locally on 2026-12-15 for 0.3.1 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
-`pytest` (392 tests; 97.1 % line and 92.1 % branch coverage with the public data downloaded;
-the CI gate requires 95 % combined line and branch coverage without it, 95.5 % measured) on
-Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 34 targeted mutants in
+Run locally on 2026-12-15 for 0.4.0 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
+`pytest` (467 tests; 97.1 % line and 92.3 % branch coverage with the public data downloaded;
+the CI gate requires 95 % combined line and branch coverage without it, 95.8 % measured on a copy
+without the data or the Git history) on
+Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 44 targeted mutants in
 an isolated copy (`tools/mutation_check.py`), `pip-audit` on the hashed lock files, `actionlint`
 and `zizmor` on the workflows. Deterministic reports: with `SOURCE_DATE_EPOCH` set and the same
 output folder, the demo files are byte-identical across runs and across Python 3.11 and 3.13.
@@ -210,6 +214,10 @@ output folder, the demo files are byte-identical across runs and across Python 3
 - [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 - [docs/BENIGN_PROTOCOL.md](docs/BENIGN_PROTOCOL.md) and [lab/README.md](lab/README.md): the
   protocol and lab scripts for collecting validated benign data (not run by this project).
+- [docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md): how an independent benign
+  corpus earns `validated_benign` (review record checked by RuleGate, no automatic promotion).
+- [docs/SIEM_ADAPTERS.md](docs/SIEM_ADAPTERS.md): converting a rule for Splunk or Elasticsearch
+  and measuring whether the SIEM flags the same events (no SIEM validated yet).
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 The French video, slides and [docs/DEMO.md](docs/DEMO.md) in `presentation/` describe the

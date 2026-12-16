@@ -1,4 +1,4 @@
-# RuleGate decision methodology (v0.3)
+# RuleGate decision methodology (v0.4)
 
 Author: Amal Karaoud. This document defines what RuleGate measures and how it turns
 measurements into PASS, FAIL, INCONCLUSIVE or ERROR. It extends `METHOD.md` (v0.1 recall method)
@@ -33,14 +33,17 @@ the order ERROR > FAIL > INCONCLUSIVE > PASS.
 |---|---|---|---|---|
 | Rule validity | parses, converts, every field known | | | parse/convert error, **unknown field**, empty query |
 | Baseline validity | | | | the baseline exists but is invalid, or Git cannot read it |
-| Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | | candidate cannot run |
-| `must_not_alert` | no new violation vs baseline | new violations > `must_not_alert.max` (default 0) | | |
-| Recall (absolute) | cluster lower bound ≥ `recall.min` | cluster upper bound < `recall.min` | otherwise, or no held-out scenario | no `public_attack` scenario at all (synthetic data never counts) |
+| Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | no applicable scenario (0.4) | candidate cannot run |
+| Silence (absolute, 0.4) | at least one applicable scenario detected | no applicable labelled scenario detected, although their expected events are in the data | no applicable scenario, or every silent scenario lacks a field the rule reads | |
+| `must_not_alert` | no (new) violation, on at least one labelled background event | violations > `must_not_alert.max` (default 0) | no labelled background event in the applicable scenarios (0.4) | |
+| Recall (absolute) | cluster lower bound ≥ `recall.min` | cluster upper bound < `recall.min` | otherwise, no applicable held-out scenario, or no `public_attack` scenario at all (0.4; 0.3: ERROR) | |
 | FP rate | upper bound ≤ budget, data sufficient, `validated_benign`, no data-quality note | lower bound > budget | otherwise, data insufficient, or data-quality notes (truncated file, cross-asset duplicates, lab validity problems) | a pinned input is missing or altered |
 
-A rule without baseline (new rule) is compared with an empty baseline under
-`gate.new_rule: differential` (default), or judged on the absolute recall and false-positive
-checks under `gate.new_rule: absolute`. An invalid baseline is never compared: the verdict is
+A rule without baseline (new rule) is judged on its own absolute checks (silence,
+`must_not_alert`, recall, false-positive rate) under `gate.new_rule: absolute`, the default since
+0.4. `gate.new_rule: differential` (the 0.3 default) compares it with an empty baseline, so a new
+rule that alerts on nothing passes; it stays available for compatibility. Existing rules keep the
+differential gate. An invalid baseline is never compared: the verdict is
 ERROR, because "nothing was detected before" cannot be told apart from "the old rule was
 broken" (v0.3.1; v0.3.0 gave PASS for an invalid baseline and a silent candidate).
 
@@ -60,7 +63,57 @@ verdict stays INCONCLUSIVE in every report, only the exit code changes). A team 
 collected validated benign data may choose `warn` for pull requests; that choice is visible in
 the configuration and in every report.
 
-### 2.1 The v0.2 commands (audit point 6)
+### 2.1 Decision policy (0.4)
+
+The policy below was set by the author on 2026-12-15. It holds for every rule judged on its own
+performance, which since 0.4 includes every new rule by default.
+
+| Verdict | When |
+|---|---|
+| PASS | the data are sufficient **and** every gating check passes |
+| FAIL | the rule is silent on every applicable, correctly labelled scenario; or a mandatory check fails (`must_not_alert`); or the false-positive rate exceeds the budget on its exact lower bound |
+| INCONCLUSIVE | the data are missing, not representative (synthetic only, dev only, presumed benign, too few hosts, one dominant host, data-quality notes, fields absent from the data) or too few to conclude (bounds straddle the threshold) |
+| ERROR | the rule, the configuration, the data or the run is invalid (unknown field, unknown setting, altered pinned input, Git read error, crash) |
+
+**Missing evidence is never a PASS.** A check that has nothing to look at is INCONCLUSIVE: a
+`must_not_alert` check with no labelled background event, a regression check with no applicable
+scenario, a recall check with no labelled public scenario. In 0.3 the first two read as PASS and
+the last as ERROR.
+
+**Applicable scenario.** A scenario counts for silence, recall and regression only when its
+expected events are present in the data in scope (the rule's EventID, the Sysmon channel). A
+scenario whose annotation matches no event cannot be detected by any rule, so counting it as a
+miss would blame the rule for a data defect; it is listed under `not_applicable`. Recall also
+leaves out a scenario that lacks a field the rule reads, **whether or not the rule alerted on it**:
+leaving out only the misses would raise the measured recall. None of this changes a figure on the
+public data shipped today (every scenario holds its expected events and every field).
+
+**Silence.** The silence check counts every applicable labelled scenario, dev and synthetic
+included: a rule that raises no expected alert on any of them is defective against those
+fixtures, however few they are. A detection there proves little, so the check never stands for
+recall: PASS on silence only means "the rule detects something". Silence that is explained only
+by fields absent from the data is INCONCLUSIVE.
+
+**Scope of "silent".** "Silent on applicable scenarios" is read as *silent on every applicable
+scenario*. Partial misses go through the recall bounds, so that `recall.min` keeps its meaning.
+Failing on any single miss would amount to `recall.min: 1.0` on every labelled file, dev included.
+
+**Gate inputs.** A change is not judged by inputs it rewrote. `rulegate ci` fails a change that
+modifies gated rules together with the configuration or a manifest it names (a raised limit, a
+removed scenario, a relabelled file): this is a mandatory check in the sense of the FAIL row.
+Data files are pinned by SHA-256 in the manifests, so changing them needs a manifest change too.
+
+**False positives on presumed benign data.** A lower bound above the budget is FAIL on
+`presumed_benign` data as on `validated_benign` data. Some alerts there may be real attacks, but
+reporting the case as INCONCLUSIVE would let a noisy rule merge under the `warn` policy. The
+report asks for the alerts to be reviewed.
+
+**Merge.** Under `inconclusive_policy: strict` (the default) only PASS exits 0, so only PASS lets
+a pull request merge when the RuleGate job is a required status check (docs/BRANCH_PROTECTION.md).
+`fail` and `warn` change the exit code of INCONCLUSIVE only; the verdict in every report stays
+INCONCLUSIVE.
+
+### 2.2 The v0.2 commands (audit point 6)
 
 The v0.2 commands (`test-run`, `ablate`, the lab protocol) used point estimates: three alerts on
 15,000 events gave a rate of exactly 2.0 per 10k and a PASS. Since v0.3 they use the same bounds
@@ -160,6 +213,10 @@ evtx-baseline host. RuleGate therefore:
 | `background` inside attack files | No rate; only `must_not_alert` checks | via `must_not_alert` |
 
 Corpora are never pooled to reach `N_min`; each corpus gets its own line in the report.
+
+Since 0.4 a manifest that declares `validated_benign` must name a human review record whose
+SHA-256 matches, or the run stops with ERROR; RuleGate never promotes `presumed_benign` data by
+itself ([BENIGN_CORPUS_PROTOCOL.md](BENIGN_CORPUS_PROTOCOL.md)).
 
 ### 5.5 What the public data supports today (measured)
 

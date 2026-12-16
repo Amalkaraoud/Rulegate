@@ -232,7 +232,7 @@ def run_demo(out: Path, formats: list[str] | None = None) -> int:
         lines.append(f"| {case.name} | {case.story} | {case.expected} | {result['verdict']}"
                      f"{'' if good else ' (UNEXPECTED)'} | {result['exit_code']} | {reasons or '-'} |")
     recall = next(c for c in absolute["rules"][0]["checks"] if c["check"] == "recall")
-    good = recall["verdict"] == "ERROR"
+    good = recall["verdict"] == "INCONCLUSIVE"
     ok &= good
     lines += ["", ("`evaluate` on the same data reports recall as "
               f"**{recall['verdict']}**{'' if good else ' (UNEXPECTED)'}: synthetic scenarios are never counted "

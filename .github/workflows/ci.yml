@@ -34,6 +34,10 @@ jobs:
         run: ruff check src tests tools
       - name: Mypy (strict)
         run: mypy
+      - name: Mypy (strict) for Windows and macOS
+        run: |
+          mypy --platform win32
+          mypy --platform darwin
       - name: Tests with coverage (95% of lines and branches combined)
         run: python -m pytest --cov=rulegate --cov-branch --cov-report=term --cov-fail-under=95
       - name: Targeted mutation check

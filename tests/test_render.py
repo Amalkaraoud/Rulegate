@@ -81,7 +81,8 @@ def test_sarif_lists_only_non_passing_gating_checks(results):
     assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "rules/drop-full-access-mask.yml"
     assert json.loads(render_sarif(results["pass"]))["runs"][0]["results"] == []
     levels = {r["ruleId"]: r["level"] for r in json.loads(render_sarif(results["evaluate"]))["runs"][0]["results"]}
-    assert levels == {"rulegate/recall": "error", "rulegate/false_positive_rate": "error"}
+    # Recall is INCONCLUSIVE on synthetic data since 0.4 (missing evidence, not an invalid run).
+    assert levels == {"rulegate/recall": "warning", "rulegate/false_positive_rate": "error"}
 
 
 def test_run_details_in_footer(results):
