@@ -1,10 +1,14 @@
-<p align="center"><img src="assets/branding/rulegate-logo.png" alt="RuleGate" width="320"></p>
+<div align="center">
+
+<p><img src="assets/branding/rulegate-logo-card.png" alt="RuleGate" width="320"></p>
 
 # RuleGate
 
 [![CI](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml)
 [![RuleGate](https://github.com/Amalkaraoud/Rulegate/actions/workflows/rulegate.yml/badge.svg?branch=main)](https://github.com/Amalkaraoud/Rulegate/actions/workflows/rulegate.yml)
-![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-334155)
+
+</div>
 
 **A pre-merge gate for Sigma detection rules.** RuleGate replays pinned public attack recordings
 and benign event corpora against the old and the new version of a rule, and tells a pull
