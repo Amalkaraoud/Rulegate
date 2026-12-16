@@ -2,7 +2,7 @@
 
 This protocol defines how RuleGate builds a benign corpus, measures false positives (FP) per
 rule for T1003.001 (LSASS access, Sysmon EID 10), and checks how overly broad conditions
-add noise. It extends [METHOD.md](METHOD.md); recall on `public_attack` data is unchanged.
+add noise. It was written as an extension of the v0.1 method ([history/METHOD-v0.1.md](history/METHOD-v0.1.md)); recall on `public_attack` data is unchanged.
 
 Status: the v0.2 tooling is implemented, including the dev-only ablations, the test-run log and
 the lab scripts with their P0 gate (section 9). **The 24 h pilot has not been run yet**: it

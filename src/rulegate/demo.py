@@ -29,6 +29,7 @@ SVCHOST = "C:\\Windows\\system32\\svchost.exe"
 DEFENDER = "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18\\MsMpEng.exe"
 BACKUP = "C:\\Program Files\\Demo Backup\\agent.exe"
 INVENTORY = "C:\\Program Files\\Demo Inventory\\scanner.exe"
+MONITOR = "C:\\Program Files\\Demo Monitoring\\monitor.exe"
 START = dt.datetime(2026, 1, 5, 8, 0, 0)
 DEMO_EPOCH = "1767600000"  # 2026-01-05T08:00:00Z, fixed so that reports are reproducible
 
@@ -64,10 +65,16 @@ BASE_VALUES = ["0x1010", "0x1410", "0x1438", "0x1fffff"]
 
 
 def _rule(values: list[str], suffix: str = "", access_field: str = "GrantedAccess",
-          extra: str = "", condition: str = "selection") -> str:
+          extra: str = "", condition: str = "selection", status: str = "test",
+          rule_id: str = "6b1f0d55-0c7e-4f1e-9d0a-5d3c1c0de000") -> str:
     body = RULE_HEAD.format(suffix=suffix, access_field=access_field,
                             values="".join(f"            - '{v}'\n" for v in values))
+    body = body.replace("status: test", f"status: {status}").replace("6b1f0d55-0c7e-4f1e-9d0a-5d3c1c0de000", rule_id)
     return body + extra + f"    condition: {condition}\nlevel: high\n"
+
+
+NEW_RULE_ID = "6b1f0d55-0c7e-4f1e-9d0a-5d3c1c0de0ff"
+BACKUP_FILTER = "    filter_backup:\n        SourceImage|endswith: '\\Demo Backup\\agent.exe'\n"
 
 
 @dataclass(frozen=True)
@@ -77,30 +84,47 @@ class Case:
     candidate: str
     expected: str
     expected_exit: int
+    new_rule: bool = False  # no baseline version: the candidate is a rule added by the change
 
 
 CASES = [
     Case("tighten-backup-agent",
          "The candidate filters out the backup agent that alerts on the benign hosts.",
-         _rule(BASE_VALUES, " (backup agent filtered)",
-               extra="    filter_backup:\n        SourceImage|endswith: '\\Demo Backup\\agent.exe'\n",
+         _rule(BASE_VALUES, " (backup agent filtered)", extra=BACKUP_FILTER,
                condition="selection and not filter_backup"),
          "PASS", 0),
     Case("drop-full-access-mask",
          "The candidate drops 0x1fffff to silence noise and stops detecting a scenario.",
          _rule([v for v in BASE_VALUES if v != "0x1fffff"], " (0x1fffff removed)"),
          "FAIL", 1),
+    Case("broaden-excessive-noise",
+         "The candidate adds 0x1001, which a monitoring agent uses every hour on every benign host.",
+         _rule([*BASE_VALUES, "0x1001"], " (0x1001 added)"),
+         "FAIL", 1),
     Case("field-name-typo",
          "The candidate misspells GrantedAccess; v0.2 measured such a rule as silent.",
          _rule(BASE_VALUES, " (typo)", access_field="GrantedAcess"),
          "ERROR", 2),
     Case("broaden-new-benign-alerts",
-         "The candidate adds 0x1418, which an inventory scanner uses on the benign hosts.",
+         "The candidate adds 0x1418, which an inventory scanner used once on one benign host.",
          _rule([*BASE_VALUES, "0x1418"], " (0x1418 added)"),
          "INCONCLUSIVE", 3),
     Case("broaden-labelled-background",
          "The candidate adds 0x1400, which Defender uses inside the attack captures.",
          _rule([*BASE_VALUES, "0x1400"], " (0x1400 added)"),
+         "FAIL", 1),
+    Case("new-rule-quiet",
+         "A new rule detects every scenario and raises no benign alert, but synthetic data cannot prove it.",
+         _rule(BASE_VALUES, " (new rule)", extra=BACKUP_FILTER, condition="selection and not filter_backup",
+               rule_id=NEW_RULE_ID),
+         "INCONCLUSIVE", 3, new_rule=True),
+    Case("new-rule-silent",
+         "A new rule uses a mask that no attack scenario shows: silent on every applicable scenario.",
+         _rule(["0x1f3fff"], " (new rule, wrong mask)", rule_id=NEW_RULE_ID),
+         "FAIL", 1, new_rule=True),
+    Case("retire-by-status",
+         "The candidate keeps its detection logic but sets status: deprecated, so SIEM pipelines skip it.",
+         _rule(BASE_VALUES, " (retired)", status="deprecated"),
          "FAIL", 1),
 ]
 
@@ -159,9 +183,12 @@ def build_data(out: Path) -> Path:
         for k in range(2):  # the backup agent alerts under the baseline (0x1410)
             record += 1
             events.append(_event(record, host, BACKUP, "0x1410", 3_600 * (2 + 8 * k) + h))
-        if h < 2:  # the inventory scanner uses 0x1418, which the baseline does not match
+        if h == 0:  # the inventory scanner uses 0x1418 once, which the baseline does not match
             record += 1
             events.append(_event(record, host, INVENTORY, "0x1418", 3_600 * 13 + h))
+        for hour in range(24):  # the monitoring agent opens LSASS with 0x1001 every hour
+            record += 1
+            events.append(_event(record, host, MONITOR, "0x1001", 3_600 * hour + 120 + h))
         events.sort(key=lambda e: (e["UtcTime"], e["EventRecordID"]))
         name = f"benign-{host}.jsonl"
         files.append({"file": f"data/{name}", "sha256": _write_jsonl(data / name, events), "host": host,
@@ -209,7 +236,8 @@ def run_demo(out: Path, formats: list[str] | None = None) -> int:
         base_path = out / "rules" / "baseline.yml"
         for case in CASES:
             cand_path = out / "rules" / f"{case.name}.yml"
-            baseline = load_rule_version("baseline", "rules/baseline.yml", read_rule_file(base_path), [])
+            base_text = None if case.new_rule else read_rule_file(base_path)
+            baseline = load_rule_version("baseline", "rules/baseline.yml", base_text, [])
             candidate = load_rule_version("candidate", f"rules/{case.name}.yml", read_rule_file(cand_path), [])
             result = compare_rules(cfg, baseline, candidate)
             write_all(result, out / "reports", formats, case.name)

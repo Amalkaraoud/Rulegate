@@ -2,7 +2,61 @@
 
 All notable changes are listed here. Dates are in UTC.
 
-## 0.4.0 (unreleased, prepared 2026-12-15)
+## 0.5.0 (unreleased, prepared 2026-12-16)
+
+### Changed
+
+- **More noise is a failure when it is certain.** A change that adds benign alerts now FAILs
+  when the lower bound of the new-alert rate (widened by the over-dispersion factor) exceeds the
+  false-positive budget, on any benign data. Below that it stays INCONCLUSIVE when the new alerts
+  exceed `fp.max_new_alerts`, as in 0.4, where every increase was INCONCLUSIVE. Example from the
+  demo: 1 new alert on 799 synthetic events gives a lower bound of 0.64 per 10k
+  (INCONCLUSIVE); 72 new alerts give 733.84 (FAIL).
+- **Retiring a rule by its status is a regression.** New `rule_status` check: FAIL when the
+  candidate's Sigma status becomes `deprecated` or `unsupported` and the baseline's was not. In
+  0.4 a pull request could switch a rule off this way and pass.
+- `rulegate ci` writes its summary (Markdown, JSON, job summary) also when nothing is gated:
+  verdict PASS with `nothing_to_gate: true`, so a required check always has a report.
+- The composite action lists the changed rules first (`ci --plan`) and downloads the datasets only
+  when a gated rule changed: a pull request without rule changes takes seconds.
+- `datasets fetch` and `datasets prepare` skip a benign asset whose prepared file already matches
+  its pin, so a CI cache of prepared files is enough.
+
+### Added
+
+- `rulegate ci --plan`: JSON (`rulegate.ci-plan/1`) listing the changed gated rules and
+  `needs_data`, read from Git and the rule files only.
+- `rulegate validate` accepts folders as well as files.
+- `.github/workflows/rulegate.yml`: the rule gate on this repository's own rules, job
+  `RuleGate rule gate`, on every pull request and on pushes to `main`, ready to become the tenth
+  required check (docs/BRANCH_PROTECTION.md, docs/CI_CD.md).
+- `rulegate demo` has nine cases (adds excessive noise and retirement by status);
+  `tools/pr_demo.py` has sixteen branches.
+- docs/PR_DEMO.md, "On GitHub": a two-commit pull request on real data that the gate blocks
+  (FAIL, 11 scenarios lost, 8 of them held-out, although 6,232 of 6,261 benign alerts disappear) and then
+  lets through (PASS), rehearsed on a local copy of the repository.
+- docs/ARCHITECTURE.md, docs/CI_CD.md, docs/REPRODUCE.md, rules/README.md; threats T16 and T17
+  in docs/THREAT_MODEL.md; the cluster-interval assumption stated in METHODOLOGY 4.3; the order
+  of the checks in METHODOLOGY 6b.
+- Four mutants in `tools/mutation_check.py` (48 in total).
+
+### Fixed
+
+- Rule digests on Windows checkouts: `read_text_limited` normalises CRLF to LF, so a rule read
+  from a Git for Windows checkout with `core.autocrlf` has the same text and SHA-256 as at a Git
+  revision. Ported from pull request #4, which this release supersedes.
+- `tools/mutation_check.py` gives each pytest run a private `--basetemp` inside its isolated
+  copy. On Windows a stale `pytest-current` link in the shared temporary folder made the
+  baseline runs fail at session end although every test passed (also from pull request #4).
+
+### Documentation
+
+- README rewritten (problem, verdicts, diagram, one-minute demo, results, limits).
+  Superseded documents moved to docs/history/: the v0.1 method, the v0.1 report, the v0.2 French
+  walkthrough and the audit follow-up. docs/ROADMAP.md is now the list of future work.
+  presentation/README.md marks the video and slides as v0.2 material.
+
+## 0.4.0 (2026-12-16, tag v0.4.0)
 
 ### Changed
 
@@ -71,7 +125,7 @@ All notable changes are listed here. Dates are in UTC.
   from `GetProcessMemoryInfo` on Windows, `getrusage` elsewhere. The CI runs mypy for Windows and
   macOS as well as Linux.
 
-## 0.3.1 (unreleased, prepared 2026-12-15)
+## 0.3.1 (2026-12-15, pull request #5, not tagged)
 
 Reliability patch. Each defect below was reproduced on 0.3.0 before being fixed, and has
 regression tests and a targeted mutant in `tools/mutation_check.py`.
@@ -137,9 +191,9 @@ regression tests and a targeted mutant in `tools/mutation_check.py`.
   slower at 100,000 events (docs/BENCHMARKS.md); `compare` on the public data is unchanged
   within noise.
 
-## 0.3.0 (unreleased, prepared 2026-12-15)
+## 0.3.0 (2026-12-15, pull request #3, not tagged)
 
-Follow-up of the technical audit of commit 543afb4 (see docs/AUDIT_FOLLOWUP.md).
+Follow-up of the technical audit of commit 543afb4 (see docs/history/AUDIT_FOLLOWUP.md).
 
 ### Added
 

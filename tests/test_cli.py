@@ -481,3 +481,77 @@ def test_ci_gate_input_change_alone_gates_nothing_but_says_so(demo_dir, tmp_path
                "--rules-dir", str(repo / "rules")) == 0
     printed = capsys.readouterr().out
     assert "nothing to gate" in printed and "rulegate.yaml" in printed and "review" in printed
+
+
+# --- 0.5 ----------------------------------------------------------------------------------
+
+def test_validate_accepts_folders(demo_dir, tmp_path, capsys):
+    """0.4 read a folder as a file and answered "file not found" (exit 2)."""
+    out, cfg = demo_dir
+    assert run(cfg, "validate", str(out / "gating")) == 0
+    assert "OK     " in capsys.readouterr().out
+    assert run(cfg, "validate", str(out / "rules")) == 2  # holds the misspelt-field case
+    text = capsys.readouterr().out
+    assert text.count("OK     ") == len(demo.CASES) and "GrantedAcess" in text  # baseline + every case but one
+    empty = tmp_path / "empty rules"
+    empty.mkdir()
+    assert run(cfg, "validate", str(empty)) == 2
+    assert "no rule file" in capsys.readouterr().err
+
+
+def test_ci_plan_reads_no_rule_and_no_dataset(demo_dir, tmp_path, capsys):
+    out, cfg = demo_dir
+    repo = tmp_path / "plan repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": base, "rules/old.yml": base, "README.md": "x"})
+    args = ["ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"), "--plan"]
+    assert run(cfg, *args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["schema"] == "rulegate.ci-plan/1" and plan["rules"] == [] and not plan["needs_data"]
+    commit({"rules/old.yml": None})
+    assert run(cfg, *args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert [r["change"] for r in plan["rules"]] == ["deleted"] and not plan["needs_data"]  # a deletion is judged alone
+    commit({"rules/lsass.yml": "not even YAML: ["})  # never parsed by --plan
+    assert run(cfg, *args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["needs_data"] and {r["rule"] for r in plan["rules"]} == {"rules/lsass.yml", "rules/old.yml"}
+
+
+def test_ci_with_nothing_to_gate_still_writes_a_summary(demo_dir, tmp_path, capsys, monkeypatch):
+    out, cfg = demo_dir
+    repo = tmp_path / "quiet repo"
+    repo.mkdir()
+    base = (out / "rules" / "baseline.yml").read_text()
+    _git, commit = _git_repo(repo, {"rules/lsass.yml": base, "README.md": "x"})
+    commit({"README.md": "docs only"})
+    summary = tmp_path / "step summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    reports = tmp_path / "reports"
+    assert run(cfg, "ci", "--base-ref", "base", "--repo", str(repo), "--rules-dir", str(repo / "rules"),
+               "--report-dir", str(reports), "--github-summary") == 0
+    data = json.loads((reports / "ci-summary.json").read_text(encoding="utf-8"))
+    assert data["nothing_to_gate"] and data["exit_code"] == 0 and data["rules"] == []
+    assert "nothing to gate" in summary.read_text(encoding="utf-8")
+
+
+def test_fetch_and_prepare_skip_assets_already_prepared(demo_dir, tmp_path, capsys):
+    """A cache restored in CI holds prepared files without their archives: nothing is downloaded again."""
+    _out, cfg_path = demo_dir
+    cfg = yaml.safe_load(cfg_path.read_text())
+    cfg["benign"]["public_manifests"] = [str(_public_mirror(tmp_path))]
+    cfg["benign"]["public_cache_dir"] = str(tmp_path / "public cache")
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    assert run(cfg_path, "datasets", "fetch", "--split", "test") == 0
+    assert run(cfg_path, "datasets", "prepare", "--split", "test", "--delete-archives") == 0
+    capsys.readouterr()
+    assert run(cfg_path, "datasets", "fetch", "--split", "test") == 0
+    assert "prepared   a (prepared file matches its pin" in capsys.readouterr().out
+    assert not (tmp_path / "public cache" / "archives" / "a.tgz").exists()
+    assert run(cfg_path, "datasets", "prepare", "--split", "test") == 0
+    assert "up to date a: 1 eligible" in capsys.readouterr().out
+    prepared = next((tmp_path / "public cache" / "prepared").glob("*.jsonl.gz"))
+    prepared.write_bytes(b"tampered")
+    assert run(cfg_path, "datasets", "fetch", "--split", "test") == 0  # a modified file is fetched again
+    assert "a (sha256 ok)" in capsys.readouterr().out

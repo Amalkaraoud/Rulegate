@@ -1,5 +1,5 @@
 > **Version note.** This is the v0.1/v0.2 recall method (point estimate on 3 scenarios). It is
-> superseded by [METHODOLOGY.md](METHODOLOGY.md) and kept for the record.
+> superseded by [METHODOLOGY.md](../METHODOLOGY.md) and kept for the record.
 
 # RuleGate measurement method (v0.1)
 
@@ -80,7 +80,7 @@ fails closed). Since v0.2 it also exits with 1 when a gating rule has FP **FAIL*
 benign test corpus; FP INCONCLUSIVE does not block. Otherwise it exits with 0. Rules in
 `rules/sigmahq/` are shown as a reference and never affect the exit code. The benign corpus,
 the common FP denominator and the verdict are defined in
-[BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md).
+[BENIGN_PROTOCOL.md](../BENIGN_PROTOCOL.md).
 
 These commands support that protocol without changing the gate:
 
@@ -128,7 +128,7 @@ committed. A mismatch aborts with an error naming the expected and actual digest
 - **No benign corpus.** FP behaviour is unmeasured. Note that the gating rule matches
   `0x1010`/`0x1410` without exclusions; SigmaHQ marks these masks as noisy, so an FP
   measurement is needed before any production use. The v0.2 benign corpus and FP verdict are
-  specified in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md). The tooling and the lab scripts
+  specified in [BENIGN_PROTOCOL.md](../BENIGN_PROTOCOL.md). The tooling and the lab scripts
   (`lab/`) are ready, but the lab pilot and collection have not been run, so every rule still
   reports `INCONCLUSIVE (no benign corpus)`.
 - **Expected events are author-defined.** The criteria reflect our reading of each dataset.

@@ -65,8 +65,10 @@ MUTANTS = (
     Mutant("cluster bound ignored (k_eff = k)", "src/rulegate/gate.py",
            "k_eff = round(c * k / n)", "k_eff = k if k <= c else c", ("tests/test_gate.py",)),
     Mutant("FP FAIL never triggers", "src/rulegate/gate.py",
-           "elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget:",
-           "elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget * 1000:",
+           ('reasons.append("no eligible benign event")\n'
+            "    elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget:"),
+           ('reasons.append("no eligible benign event")\n'
+            "    elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget * 1000:"),
            ("tests/test_gate.py",)),
     Mutant("host concentration ignored", "src/rulegate/gate.py",
            'if top_share > float(fp["max_host_share"]):', 'if top_share > 1.0:', ("tests/test_gate.py",)),
@@ -159,6 +161,24 @@ MUTANTS = (
     Mutant("one manifest line promotes a corpus to validated_benign (v0.4)", "src/rulegate/corpora.py",
            '    if category == "validated_benign":\n        check_validation(data, path)\n    corpus = ',
            "    corpus = ", ("tests/test_corpora.py",)),
+    Mutant("an excessive false-positive increase is only INCONCLUSIVE (v0.5)", "src/rulegate/gate.py",
+           "        verdict = Verdict.FAIL\n        reasons = [(f\"{len(new_keys)} new alert(s)",
+           "        verdict = Verdict.INCONCLUSIVE\n        reasons = [(f\"{len(new_keys)} new alert(s)",
+           ("tests/test_gate.py",)),
+    Mutant("the FP-increase FAIL ignores the lower bound (upper bound used) (v0.5)", "src/rulegate/gate.py",
+           ("        verdict, reasons = Verdict.PASS, []\n"
+            "    elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget:\n"),
+           ("        verdict, reasons = Verdict.PASS, []\n"
+            "    elif bounds.upper_per_10k is not None and bounds.upper_per_10k > budget:\n"),
+           ("tests/test_gate.py",)),
+    Mutant("retiring a rule by its Sigma status passes (v0.5)", "src/rulegate/gate.py",
+           "    if candidate.disabled and not baseline.disabled:\n",
+           "    if False:\n",
+           ("tests/test_gate.py",)),
+    Mutant("ci --plan asks for no data when a rule is modified (v0.5)", "src/rulegate/cli.py",
+           '"needs_data": any(status != "D" for status, _, _ in changed)}',
+           '"needs_data": False}',
+           ("tests/test_cli.py",)),
     Mutant("SIEM parity PASS without proof that every event was ingested (v0.4)", "tools/siem_parity.py",
            "        elif ingested is None:\n", "        elif False:\n", ("tests/test_siem_parity.py",)),
 )
@@ -179,8 +199,11 @@ def run_mutant(m: Mutant, python: str, *, apply: bool = True) -> str:
         # Unix PATH hid git on Windows); HOME points at the temporary folder so no user Git
         # configuration applies, and PYTHONPATH makes the mutated copy win over any installed package.
         env = {**os.environ, "PYTHONPATH": str(copy / "src"), "HOME": tmp}
+        # A private --basetemp keeps pytest away from the shared temporary root, where a stale
+        # "pytest-current" link left by another run can fail the session on Windows.
         done = subprocess.run(
-            [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
+            [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--basetemp", str(Path(tmp) / "pytest"),
+             *m.tests],
             cwd=copy, capture_output=True, text=True, check=False, env=env,
         )
         return "killed" if done.returncode != 0 else "SURVIVED"

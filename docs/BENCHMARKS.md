@@ -1,4 +1,4 @@
-# Benchmarks (v0.3, updated for 0.3.1 and 0.4)
+# Benchmarks (v0.3, updated for 0.4 and 0.5)
 
 Measured on 2026-12-15 on a Linux container with 4 vCPU (Intel Xeon, 2.3 GHz) and 15 GB of RAM,
 Python 3.13, warm file cache. Time is wall-clock; memory is the peak resident set size of the
@@ -6,15 +6,18 @@ RuleGate process. These are single runs, so treat differences under about 10 % a
 
 | Operation | Time | Peak memory | Exit |
 |---|---:|---:|---:|
-| `rulegate demo` (5 synthetic cases) | 0.5 s | 44 MB | 0 |
-| `rulegate validate` (1 rule) | 0.4 s | 38 MB | 0 |
+| `rulegate demo` (9 synthetic cases, 0.5) | 0.8 s | 43 MB | 0 |
+| `rulegate validate rules/rulegate rules/sigmahq` (3 rules, 0.5) | 0.3 s | 38 MB | 0 |
 | `rulegate datasets verify --attack-only` (22 files) | 0.3 s | 40 MB | 0 |
 | `rulegate evaluate --dev` (6 scenarios, 236 benign events) | 0.8 s | 61 MB | 1 (benign rate FAIL) |
 | `rulegate evaluate` (22 scenarios, 7,401 benign test events) | 15.5 s | 1.6 GB | 1 (benign rate FAIL) |
-| `rulegate compare` baseline vs candidate, full data | 15.1 s | 1.6 GB | 0 |
+| `rulegate compare` baseline vs candidate, full data | 15.1 s (15.7 s in 0.5) | 1.6 GB | 0 |
+| `rulegate ci` with one changed rule, attack data and benign test split (0.5) | 16.6 s | | 1 (regression) |
+| `rulegate ci --plan` or `ci` with no gated rule changed (0.5) | under 1 s, no data read | | 0 |
 | `rulegate datasets prepare` (7 benign archives, 621 MB) | 129 s | 33 MB | 0 |
-| Test suite (`pytest`, 467 tests in 0.4.0, without coverage) | about 44 s | | 0 |
-| Mutation check (44 mutants in 0.4.0) | about 140 s | | 0 |
+| Test suite (`pytest`, 477 tests in 0.5.0, without coverage) | about 65 s | | 0 |
+| Test suite with coverage (0.5.0) | about 170 s | | 0 |
+| Mutation check (48 mutants in 0.5.0, 44 in 0.4.0) | 204 s (about 140 s in 0.4.0) | 103 MB | 0 |
 
 Where the time goes: in `evaluate` and `compare`, loading the seven OTRF compound campaigns
 (22,000 to 32,000 in-scope events each, after the Sysmon channel filter) into SQLite dominates;

@@ -1,0 +1,54 @@
+# RuleGate gating the rules of this repository (rules/rulegate) on every pull request.
+# This is the rule-validation CI; ci.yml is the software-quality CI of RuleGate itself.
+#
+# No `paths:` filter, so the job can be a required status check: a pull request that changes no
+# gated rule gets "nothing to gate" (exit code 0) in under a minute and downloads nothing. A pull
+# request that adds, changes, renames, retires or deletes a gated rule downloads the pinned public
+# datasets (SHA-256 verified, restored from the cache when the manifests did not change) and is
+# judged on them; only PASS (exit code 0, policy strict) lets it merge once the check is required.
+#
+# The action runs from the pull request's own commit (`uses: ./`): in this single-maintainer
+# repository the check protects against mistakes, not against a maintainer who edits the gate
+# itself (docs/THREAT_MODEL.md).
+name: RuleGate
+
+on:
+  pull_request:
+  # On main the base is the commit itself, so the run gates nothing; it records the check on the
+  # branch head, where tools/branch_protection.py reads the names of the checks to require.
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rulegate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: RuleGate rule gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0             # the base revision is needed for the comparison
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: data/cache
+          key: rulegate-data-${{ hashFiles('datasets/**/*.yaml', 'rulegate.yaml') }}
+      - name: RuleGate
+        uses: ./  # zizmor: ignore[self-repository] the documented local-action syntax
+        with:
+          base-ref: origin/${{ github.base_ref || 'main' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: rulegate-reports
+          path: rulegate-reports/
+          if-no-files-found: ignore
+          retention-days: 14

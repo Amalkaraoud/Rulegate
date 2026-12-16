@@ -1,4 +1,4 @@
-"""Report formats for v0.3 results: Markdown, JSON, standalone HTML, SARIF, GitHub summary.
+"""Report formats for gate results: Markdown, JSON, standalone HTML, SARIF, GitHub summary.
 
 All formats are rendered from the same result dictionary (``gate.evaluate_rules`` or
 ``gate.compare_rules``); none adds a number that the JSON does not hold. HTML escapes
@@ -20,6 +20,7 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 _CHECK_TITLES = {
     "validity": "Rule validity (syntax, log source, field names)",
     "baseline_validity": "Baseline version validity",
+    "rule_status": "Rule still in service (Sigma status)",
     "regression": "Regression: scenarios lost or gained",
     "silence": "Detection on applicable labelled scenarios",
     "must_not_alert": "Alerts on labelled background activity",
@@ -78,8 +79,14 @@ def _detail(c: dict[str, Any]) -> str:
     if name == "silence" and "applicable" in c:
         return f"detected {c['detected']} of {c['applicable']} applicable labelled scenarios"
     if name == "fp_increase" and "new_alerts" in c:
+        rate = (f"; new-alert rate {_f(c['new_per_10k'], 2)} per 10k, lower bound "
+                f"{_f(c['new_lower_per_10k'], 2)} (budget {c['budget_per_10k']:g})"
+                if c.get("new_alerts") and c.get("new_per_10k") is not None else "")
         return (f"{c['new_alerts']} new, {c['removed_alerts']} removed on {c['corpus']}; "
-                f"{_f(c['new_alerts_per_host_day'], 1)} new alerts per host-day; {c['new_alert_groups']} new groups")
+                f"{_f(c['new_alerts_per_host_day'], 1)} new alerts per host-day; {c['new_alert_groups']} new groups"
+                f"{rate}")
+    if name == "rule_status" and "candidate_status" in c:
+        return f"status {c['baseline_status'] or 'unset'} -> {c['candidate_status'] or 'unset'}"
     return ""
 
 

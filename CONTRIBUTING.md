@@ -20,7 +20,8 @@ ruff check src tests tools
 mypy
 mypy --platform win32 && mypy --platform darwin   # code that differs by OS
 pytest --cov=rulegate --cov-branch --cov-fail-under=95
-python tools/mutation_check.py      # about 20 s; every mutant must be killed
+python tools/mutation_check.py      # a few minutes; every mutant must be killed
+python tools/pr_demo.py --out /tmp/rulegate-pr-demo   # 16 gated pull-request branches
 rulegate demo --out /tmp/rulegate-demo
 ```
 
@@ -57,4 +58,8 @@ Tests that need the downloaded datasets skip when the cache is empty; run
 
 ## Commits
 
-Use short imperative subjects in English. Commits on the main branch are signed.
+Use Conventional Commits (`fix(gate): ...`, `feat(cli): ...`, `docs: ...`) with short imperative
+subjects in English, one logical change per commit. Commits on the main branch are SSH-signed;
+the branch ruleset refuses unsigned commits, force pushes and direct pushes
+(docs/BRANCH_PROTECTION.md). A change to `src/`, `action.yml` or `.github/` changes the gate
+itself: review it on its own, never together with a rule change (docs/THREAT_MODEL.md, T17).

@@ -1,6 +1,6 @@
-# RuleGate threat model (v0.3)
+# RuleGate threat model (v0.5)
 
-Author: Amal Karaoud. Reviewed 2026-12-15 against the code of version 0.3.0.
+Author: Amal Karaoud. Reviewed 2026-12-16 against the code of version 0.5.0.
 
 ## 1. What RuleGate protects
 
@@ -34,12 +34,14 @@ Author: Amal Karaoud. Reviewed 2026-12-15 against the code of version 0.3.0.
 | T6 | Option injection into `git` through a revision (Elevation) | A revision that is empty or starts with `-` is refused before any `git` call; arguments passed as a list, never through a shell; `--` ends the options of `git diff` | `tests/test_cli.py` (`--base-ref=--output=...`, `--baseline-ref=-p`) |
 | T7 | A misspelt or unknown field makes a rule silently match nothing, so the change passes (Repudiation of the decision) | Unknown field is ERROR; columns missing from the data are added as NULL only for known fields | `tests/test_fields.py`, demo case `field-name-typo` |
 | T8 | Hostile rule title or path runs script in the HTML report (Information disclosure) | HTML escaping of every value; single file with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`; no external resource | `tests/test_render.py` |
-| T9 | A pull request edits the thresholds or manifests to get a PASS (Tampering) | Thresholds and manifests are in the repository, so the change is visible in the diff; reports print the configuration SHA-256 | process control: protect `rulegate.yaml` and `datasets/` with CODEOWNERS on the base branch |
+| T9 | A pull request edits the thresholds or manifests to get a PASS (Tampering) | `rulegate ci` FAILs a change that modifies gated rules together with the configuration or a manifest it names (0.4); a gate-input change alone is listed for review; reports print the configuration SHA-256 | `tests/test_cli.py`, PR demo branch `7-fail-relax-own-gate`; CODEOWNERS on `rulegate.yaml` and `datasets/` remains a process control |
 | T10 | Workflow token abuse from a pull request (Elevation) | `permissions: contents: read`; `pull_request` trigger, not `pull_request_target`; `persist-credentials: false`; every action pinned to a full commit SHA; values passed through `env`, not inline expressions | `zizmor --offline --pedantic` 1.33.1 and `actionlint` 1.6.25: no findings (that `actionlint` release predates the `ubuntu-24.04` and `windows-2025` runner labels, so that one message is ignored) |
 | T11 | Dependency compromise (Tampering) | Hashed lock files (`uv.lock`, `requirements/*.txt`) installed with `--require-hashes`; `pip-audit` | `pip-audit`: no known vulnerability on 2026-12-15 |
 | T12 | Errors hidden as PASS (Repudiation) | Every exception in a measuring command maps to ERROR; worst result wins across rules; Ctrl+C exits 130 | `tests/test_cli.py`, `tests/test_verdict.py` |
 | T13 | Personal data leaks from lab exports (Information disclosure) | `export` pseudonymises host and user names with a keyed HMAC; the key stays outside Git; `data/` is ignored | `tests/test_export.py` |
 | T14 | A small YAML rule, manifest or configuration that expands when walked ("billion laughs" aliases), an oversized file, or a non-UTF-8 file (Denial of service) | `rulegate.safeio`: YAML aliases are refused by scanning the event stream before any object is built; files above 1 MiB and invalid UTF-8 are refused with a one-line error; a hostile rule is an ERROR verdict, never a crash or a PASS | `tests/test_safeio.py` |
+| T16 | A rule taken out of service without deleting it, by `status: deprecated` or `unsupported`, so deployment pipelines skip it while every regression check passes (Tampering) | `rule_status` check: FAIL when the candidate retires a rule the baseline kept active (0.5) | `tests/test_gate.py`, demo case `retire-by-status`, PR demo branch `6c-fail-retire-by-status` |
+| T17 | A pull request edits the gate's own code or workflow (`src/`, `action.yml`, `.github/workflows/rulegate.yml`) so that its own rule change passes (Tampering) | The repository's `RuleGate rule gate` workflow runs the action from the pull request's commit: this catches mistakes, not a maintainer who rewrites the gate. The control is the ruleset (no direct push, signed commits, required checks) and review of every change to `src/`, `action.yml` and `.github/` | process control; a detection repository should pin the action to a reviewed RuleGate commit, as `examples/rulegate-pull-request.yml` does |
 | T15 | A credential committed to the repository (Information disclosure) | CI `secrets` job: `detect-secrets` (hash-pinned) checks every tracked file against `.secrets.baseline`, which holds no finding; only exact 40- and 64-character hex strings (Git commit ids and SHA-256 pins) are excluded | CI job `secrets`; negative control with a fake AWS key run locally on 2026-12-15 |
 
 ## 4. Residual risks

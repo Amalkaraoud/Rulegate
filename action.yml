@@ -46,7 +46,26 @@ runs:
         python -m venv "$RUNNER_TEMP/rulegate-venv"
         "$RUNNER_TEMP/rulegate-venv/bin/python" -m pip install --require-hashes -r "$ACTION_PATH/requirements/runtime.txt"
         "$RUNNER_TEMP/rulegate-venv/bin/python" -m pip install --no-deps "$ACTION_PATH"
+    - name: List the changed rules (no dataset is read)
+      id: plan
+      shell: bash
+      env:
+        RULEGATE_CONFIG: ${{ inputs.config }}
+        BASE_REF: ${{ inputs.base-ref }}
+        RULES_DIR: ${{ inputs.rules-dir }}
+      run: |
+        args=(--config "$RULEGATE_CONFIG" ci --base-ref "$BASE_REF" --plan)
+        if [ -n "$RULES_DIR" ]; then args+=(--rules-dir "$RULES_DIR"); fi
+        "$RUNNER_TEMP/rulegate-venv/bin/rulegate" "${args[@]}" > "$RUNNER_TEMP/rulegate-plan.json"
+        cat "$RUNNER_TEMP/rulegate-plan.json"
+        needs=$("$RUNNER_TEMP/rulegate-venv/bin/python" -c \
+          'import json, sys; print(str(json.load(open(sys.argv[1]))["needs_data"]).lower())' \
+          "$RUNNER_TEMP/rulegate-plan.json")
+        echo "needs-data=$needs" >> "$GITHUB_OUTPUT"
+    # A pull request that changes no gated rule skips the download (about 650 MB) and the gate
+    # below answers "nothing to gate" with exit code 0, so the job can be a required check.
     - name: Fetch and verify the pinned datasets
+      if: steps.plan.outputs.needs-data == 'true'
       shell: bash
       env:
         RULEGATE_CONFIG: ${{ inputs.config }}

@@ -1,4 +1,4 @@
-"""The v0.3 decision engine: measure rule versions on frozen inputs and decide.
+"""The decision engine: measure rule versions on frozen inputs and decide.
 
 Two entry points:
 
@@ -79,6 +79,10 @@ DEFAULTS: dict[str, Any] = {
 
 NEW_RULE_POLICIES = ("differential", "absolute")
 
+# Sigma statuses that take a rule out of service: SIEM conversion pipelines and SigmaHQ tooling
+# skip them, so setting one disables the detection while the file stays in place.
+DISABLED_STATUSES = ("deprecated", "unsupported")
+
 
 class GateError(Exception):
     """Invalid configuration or input: the run cannot produce a trustworthy verdict."""
@@ -139,6 +143,7 @@ class RuleVersion:
     title: str | None = None
     rule_id: str | None = None
     level: str | None = None
+    sigma_status: str | None = None  # the rule's own ``status`` field (experimental, deprecated...)
     tags: list[str] = field(default_factory=list)
     queries: list[str] = field(default_factory=list)
     fields: FieldReport | None = None
@@ -154,6 +159,11 @@ class RuleVersion:
         return not self.error and not self.absent
 
     @property
+    def disabled(self) -> bool:
+        """The rule declares a status that takes it out of service (``deprecated``, ``unsupported``)."""
+        return self.sigma_status in DISABLED_STATUSES
+
+    @property
     def status(self) -> str:
         """``absent`` (no such file in this version), ``invalid`` (present but unusable) or ``valid``."""
         if self.absent:
@@ -162,7 +172,8 @@ class RuleVersion:
 
     def describe(self) -> dict[str, Any]:
         return {"label": self.label, "source": self.source, "sha256": self.sha256, "title": self.title,
-                "id": self.rule_id, "level": self.level, "tags": self.tags, "absent": self.absent,
+                "id": self.rule_id, "level": self.level, "sigma_status": self.sigma_status,
+                "tags": self.tags, "absent": self.absent,
                 "status": self.status,
                 "error": self.error, "fields": self.fields.as_dict() if self.fields else None,
                 "queries": self.queries}
@@ -187,6 +198,7 @@ def load_rule_version(label: str, source: str, text: str | None,
         version.title = rule.title
         version.rule_id = str(rule.id) if rule.id else None
         version.level = str(rule.level) if rule.level else None
+        version.sigma_status = str(rule.status).lower() if rule.status else None
         version.tags = sorted(str(t).lower() for t in rule.tags)
         version.fields = check_rule_fields(rule, extra_fields)
         if version.fields.errors:
@@ -636,11 +648,30 @@ def fp_increase_check(base: dict[str, Any], cand: dict[str, Any], settings: dict
     limit = int(settings["fp"]["max_new_alerts"])
     new_alerts = [a for a in cand["_alerts"] if _row_key(a) in new_keys]
     hours = sum(v["hours"] for v in corpus.hosts.values())
-    verdict = Verdict.PASS if len(new_keys) <= limit else Verdict.INCONCLUSIVE
-    reasons = [] if verdict is Verdict.PASS else [
-        f"{len(new_keys)} new alert(s) on {corpus.category} data (max {limit}); review them before accepting"]
+    # An increase that alone exceeds the false-positive budget, on the exact lower bound of the
+    # new-alert rate (widened by over-dispersion across hosts), is established: FAIL. A smaller
+    # increase cannot be judged on data that is not validated benign: review it (INCONCLUSIVE).
+    per_host_new = Counter(host_key(a) for a in new_alerts)
+    phi = overdispersion({h: (v["events"], per_host_new.get(h, 0)) for h, v in corpus.hosts.items()})
+    conf = float(settings["confidence"])
+    budget = float(settings["fp"]["budget_per_10k"])
+    bounds = rate_bounds(len(new_keys), corpus.n, phi, conf)
+    if len(new_keys) <= limit:
+        verdict, reasons = Verdict.PASS, []
+    elif bounds.lower_per_10k is not None and bounds.lower_per_10k > budget:
+        verdict = Verdict.FAIL
+        reasons = [(f"{len(new_keys)} new alert(s) on {corpus.category} data: their rate alone, "
+                    f"{bounds.lower_per_10k:.2f} per 10k on the {conf:.0%} lower bound, exceeds the "
+                    f"false-positive budget of {budget:g}")]
+    else:
+        verdict = Verdict.INCONCLUSIVE
+        reasons = [(f"{len(new_keys)} new alert(s) on {corpus.category} data (max {limit}); review them "
+                    "before accepting")]
     return {"check": "fp_increase", "corpus": corpus.name, "verdict": verdict.value, "reasons": reasons,
             "new_alerts": len(new_keys), "removed_alerts": len(removed),
+            "eligible_events": corpus.n, "new_per_10k": bounds.per_10k,
+            "new_lower_per_10k": bounds.lower_per_10k, "new_upper_per_10k": bounds.upper_per_10k,
+            "overdispersion_phi": round(phi, 4), "budget_per_10k": budget,
             "new_alerts_per_host_day": round(len(new_keys) / (hours / 24), 3) if hours > 0 else None,
             "new_alert_groups": _alert_groups(new_alerts, float(settings["fp"]["group_window_s"])),
             "top_new_sources": concentration(new_alerts)["by_process_access"] if new_alerts else [],
@@ -657,6 +688,22 @@ def validity_check(version: RuleVersion) -> dict[str, Any]:
         notes.append("field case differs from the schema: "
                      + ", ".join(f"{m['field']} (schema {m['schema']})" for m in version.fields.case_mismatch))
     return {"check": "validity", "verdict": Verdict.PASS.value, "reasons": notes}
+
+
+def disabled_check(baseline: RuleVersion, candidate: RuleVersion) -> dict[str, Any]:
+    """FAIL when the change takes an active rule out of service through its Sigma ``status``.
+
+    A ``deprecated`` or ``unsupported`` rule still converts and still matches in RuleGate, so the
+    regression checks would see no change, but deployment pipelines skip it: every detection it
+    provided is lost. Retiring a rule is a decision to review by hand, like deleting it.
+    """
+    out: dict[str, Any] = {"check": "rule_status", "baseline_status": baseline.sigma_status,
+                           "candidate_status": candidate.sigma_status}
+    if candidate.disabled and not baseline.disabled:
+        reason = (f"the change sets status {candidate.sigma_status!r}, which takes the rule out of service: "
+                  "every detection it provided is lost (review and gate by hand)")
+        return {**out, "verdict": Verdict.FAIL.value, "reasons": [reason]}
+    return {**out, "verdict": Verdict.PASS.value, "reasons": []}
 
 
 def baseline_check(version: RuleVersion) -> dict[str, Any]:
@@ -816,7 +863,8 @@ def _decide(checks: list[dict[str, Any]], gating: set[str], policy: str) -> tupl
 
 
 ABSOLUTE_GATING = {"validity", "silence", "must_not_alert", "recall", "false_positive_rate"}
-COMPARE_GATING = {"validity", "baseline_validity", "regression", "must_not_alert_regression", "fp_increase"}
+COMPARE_GATING = {"validity", "baseline_validity", "rule_status", "regression", "must_not_alert_regression",
+                  "fp_increase"}
 
 
 def _tuning(settings: dict[str, Any], dev_only: bool) -> dict[str, Any]:
@@ -885,6 +933,8 @@ def compare_rules(cfg: dict[str, Any], baseline: RuleVersion, candidate: RuleVer
         context = []
         gating |= ABSOLUTE_GATING
     elif candidate.usable:
+        if baseline.usable:
+            checks.append(disabled_check(baseline, candidate))
         if baseline.status == "absent":
             notes.append("new rule (gate.new_rule: differential): no baseline version, the regression checks "
                          "compare against an empty baseline; a new rule that alerts on nothing passes them")

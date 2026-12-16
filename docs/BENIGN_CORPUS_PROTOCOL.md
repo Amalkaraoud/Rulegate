@@ -5,7 +5,7 @@ on which RuleGate can return a false-positive PASS. It complements
 [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md) (the v0.2 lab collection) and
 [research/DATASETS.md](research/DATASETS.md) (the public sources).
 
-Status in 0.4:
+Status in 0.5 (unchanged since 0.4):
 
 | Part | Status |
 |---|---|
