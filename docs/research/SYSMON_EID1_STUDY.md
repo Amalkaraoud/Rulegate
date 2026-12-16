@@ -5,7 +5,7 @@ dumping, next to the EID 10 (process access) rules it gates today? This is a stu
 before any implementation. **Nothing here is implemented.** Measurements were taken on
 2026-12-15 on the public attack files that RuleGate already uses.
 
-Conclusion first: **not in 0.4.** The public data holds labelled EID 1 evidence in 5 independent
+Conclusion first: **not in 0.4, and not in 0.5** (re-examined 2026-12-16: same data, same conclusion). The public data holds labelled EID 1 evidence in 5 independent
 held-out clusters, and the recall gate needs at least 19 clusters, all detected, to reach PASS.
 An EID 1 gate built now could never conclude on recall. The work worth doing first is listed in
 section 6.

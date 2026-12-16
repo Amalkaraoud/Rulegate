@@ -1,7 +1,8 @@
-# Evaluation on public data (v0.3, 2026-12-15)
+# Evaluation on public data (v0.3 judgement, v0.5 regression check)
 
-Author: Amal Karaoud. Every number below comes from a RuleGate run on 2026-12-15 (Linux,
-Python 3.13) on public data pinned in `datasets/`. The method is in
+Author: Amal Karaoud. Every number below comes from a RuleGate run on 2026-12-15 or 2026-12-16
+(Linux, Python 3.12 or 3.13) on public data pinned in `datasets/`. No number was re-run to
+improve it. The method is in
 [METHODOLOGY.md](METHODOLOGY.md); the datasets, their provenance and licences are in
 [research/DATASETS.md](research/DATASETS.md).
 
@@ -81,7 +82,31 @@ components it targets on both splits and nothing else, and the gap comes from th
 processes in each split.
 
 
-## 3. SigmaHQ rules on the same data
+## 3. A realistic regression on real data (0.5, 2026-12-16)
+
+To show that the gate catches a real tuning mistake, two candidate edits of the current rule were
+gated with `rulegate ci --base-ref main` in a copy of the repository holding exactly what the
+`RuleGate rule gate` workflow downloads (the 22 attack scenarios and the benign test split):
+
+| Candidate | Benign test alerts | Scenarios lost | Verdict | Exit |
+|---|---:|---|---|---:|
+| Exclude `C:\Program Files\Malwarebytes\Anti-Malware\MBAMService.exe` **and** drop mask `0x1fffff` | 6,261 → 29 (6,232 removed) | 11 | **FAIL** | 1 |
+| Exclude the Malwarebytes service only | 6,261 → 6,250 (11 removed) | none | **PASS** | 0 |
+
+The 11 lost scenarios (8 held-out, 3 dev): `e2m-lsassy-comsvcs`, `eas-byovd-zam64-ppldump`,
+`eas-dumpert-andrewspecial`, `eas-procdump-process-reflection`, `eas-procdump-taskmgr-memdump`,
+`otrf-cmd-lsass-dumpert-syscalls`, `otrf-lsass-campaign-02-procdump`,
+`otrf-lsass-campaign-04-out-minidump`, `otrf-lsass-campaign-05-sharpdump`,
+`otrf-lsass-campaign-06-dumpert`, `otrf-rdp-taskmanager-lsass-dump`. Each run took about 16 s
+once the data was cached.
+
+The first edit is the tempting one: it removes 99.5 % of the benign noise, because Process
+Explorer and the Avast installer open LSASS with `0x1fffff` (research/GAP_ANALYSIS.md), but it
+also stops detecting most dumpers, which ask for the same access. This is the kind of change the
+differential gate exists to stop. The same steps on a real GitHub pull request are described in
+[PR_DEMO.md](PR_DEMO.md) ("On GitHub"); their result is recorded there once the owner runs them.
+
+## 4. SigmaHQ rules on the same data
 
 Thirteen SigmaHQ `process_access` rules targeting LSASS were downloaded from the SigmaHQ
 repository (main branch, 2026-12-15, Detection Rule License 1.1) into a scratch folder and run
@@ -127,7 +152,7 @@ c5170a13e3d7370d proc_access_win_lsass_werfault.yml
 ab1223450ca88a27 proc_access_win_lsass_whitelisted_process_names.yml
 ```
 
-## 4. Reading these results
+## 5. Reading these results
 
 - The differential verdict is the decision; the absolute recall and benign rate are context.
 - A validated benign corpus (protocol in [BENIGN_PROTOCOL.md](BENIGN_PROTOCOL.md)) is the main

@@ -51,6 +51,15 @@ GitHub Actions app (id 15368), so a status posted by another app under the same 
 count. If you rename a job or change the matrix, run the script again: a stale name blocks every
 pull request (section 1, fourth row).
 
+**The tenth check (0.5): `RuleGate rule gate`.** Version 0.5 adds
+`.github/workflows/rulegate.yml`, which runs this repository's own composite action on every pull
+request and on every push to `main`. On a pull request that changes no gated rule it reports
+"nothing to gate" in seconds (it skips the dataset download, `ci --plan`); on a pull request that
+changes `rules/rulegate/` it runs the full gate. The push trigger records the check on the head
+of `main`, which is where the script reads the names from. So, once the 0.5 pull request is
+merged and the push run is green, a dry run lists ten checks; applying it makes the rule gate a
+required check.
+
 ## 3. Procedure
 
 Prerequisites: the GitHub CLI signed in with an account that administers the repository
@@ -109,7 +118,7 @@ stays blocked; editing its options does not. RuleGate cannot see this from insid
 control is a review of every change to `.github/` and to the gate inputs: a `CODEOWNERS` file
 that names the owners of `.github/`, `rulegate.yaml` and `datasets/`, and the ruleset's
 `require_code_owner_review` set to true once a second maintainer exists (it asks for a code
-owner's approval, and GitHub does not let the author approve her own pull request). Do not switch to
+owner's approval, and GitHub does not let the author approve their own pull request). Do not switch to
 `pull_request_target` to get around this: it runs with write permissions next to untrusted code.
 
 **A change may not rewrite its own gate inputs.** Since 0.4, `rulegate ci` fails a change that
@@ -120,7 +129,9 @@ modifies gated rules together with the configuration file or a manifest it names
 
 - Verified: the payload and the dry run, by unit tests with a fake GitHub
   (`tests/test_branch_protection.py`), and by one dry run against this repository on 2026-12-15.
-  That run only sent GET requests and listed the nine checks above.
-- Not verified: an actual write. The ruleset API, `allowed_merge_methods` and the read-back have
-  not run against GitHub, because applying the ruleset is a remote change that waits for your
-  decision. Step 4 above is the test.
+- Verified on GitHub on 2026-12-16 (read-only API calls): the ruleset applied by the owner is
+  active on `main` (id 29640110) with the nine CI checks required, signed commits required, no
+  force push, no deletion and no bypass actor; every pull request since 0.3.1 merged through it.
+- Not yet verified: the tenth check. Adding `RuleGate rule gate` to the required list, and the
+  demonstration pull request whose regression it blocks, are remote changes that wait for the
+  owner's decision ([PR_DEMO.md](PR_DEMO.md), section "On GitHub").

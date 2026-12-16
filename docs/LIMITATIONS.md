@@ -1,4 +1,4 @@
-# Known limitations (v0.4)
+# Known limitations (v0.5)
 
 - **One behaviour.** Only Sysmon EID 10 accesses to LSASS (T1003.001) are covered by scenarios,
   labels and field validation. Other techniques need their own scenarios and labels.
@@ -26,15 +26,16 @@
   fields, not the behaviour of a given SIEM. A SIEM that compares strings case-sensitively can
   lose an exclusion that RuleGate measures (docs/SIEM_ADAPTERS.md section 1); no SIEM parity
   has been measured on a real installation.
-- **The rule-validation workflow has not run on GitHub.** The project CI (quality, tests on
-  Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13, package, secret scan) ran green
-  on GitHub for commit 36e231b (run 49617535321, 2026-12-15). The composite action and the
-  example pull-request workflow, which gate rule changes, are linted and simulated locally only;
-  no demonstration pull request has been gated on GitHub yet. The composite action uses bash
-  and POSIX paths: it supports Linux and macOS runners, not Windows runners.
+- **The rule gate on GitHub depends on the owner's steps.** The project CI (quality, tests on
+  Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13, package, secret scan) is green
+  on GitHub and its nine jobs are required checks on `main` (ruleset verified through the API on
+  2026-12-16). Version 0.5 adds the `RuleGate rule gate` workflow; making it the tenth required
+  check and running the demonstration pull request are remote changes left to the owner
+  (docs/PR_DEMO.md). Until they are done, the blocking of a regression on GitHub is documented
+  but not observed. The composite action uses bash and POSIX paths: it supports Linux and macOS
+  runners, not Windows runners.
 - **A red check does not block a merge by itself.** A failing workflow blocks a merge only if
-  the branch is protected and the check is a required status check. The main branch of this
-  repository is not protected (checked through the GitHub API on 2026-12-15).
+  the branch is protected and the check is a required status check (docs/BRANCH_PROTECTION.md).
 - **A pull request runs its own copy of the workflow.** With the `pull_request` trigger, a pull
   request can edit the RuleGate job's options (policy, configuration path). RuleGate cannot detect
   this from inside the job; only a code-owner review of `.github/` and of the gate inputs controls
@@ -49,6 +50,12 @@
   BENCHMARKS.md); GitHub-hosted runners have enough, small machines may not. The engine needs
   about 0.9 KB per loaded event (957 MB at one million, measured), and nothing caps the number of
   events loaded. Corpora of several million events would need on-disk tables or streaming queries.
+- **New benign alerts on presumed-benign data can FAIL a change.** Since 0.5 an increase whose
+  rate alone exceeds the budget on its lower bound is FAIL even on `presumed_benign` data. Some
+  of those alerts could be real attacks hidden in the corpus; the report lists them for review.
+  A smaller increase stays INCONCLUSIVE.
+- **Retirement is judged by Sigma status only.** The `rule_status` check sees `deprecated` and
+  `unsupported`. A rule disabled by a SIEM-specific flag outside the Sigma file is invisible to it.
 - **New rules need real evidence to pass.** Since 0.4 a rule with no baseline is judged on its
   own absolute checks (`gate.new_rule: absolute`). On the public data shipped today no new rule
   can reach PASS: the benign corpus is `presumed_benign` and the held-out recall needs at least

@@ -1,6 +1,6 @@
 # Existing tools and RuleGate's position
 
-Author: Amal Karaoud. Checks dated 2026-12-15. Each row cites what was read; "not documented"
+Author: Amal Karaoud. Checks dated 2026-12-15; RuleGate column updated for 0.5 on 2026-12-16. Each row cites what was read; "not documented"
 means the cited documentation did not describe the feature, not that the feature cannot exist.
 
 ## 1. Tools studied
@@ -21,25 +21,25 @@ means the cited documentation did not describe the feature, not that the feature
 
 `Yes` = documented; `Partial` = a weaker form exists; `No` = not documented in the sources read.
 
-| Capability | SigmaHQ CI | rsigma | sigma-cli | Zircolite / Chainsaw / Hayabusa | Splunk contentctl | Elastic DaC | Panther PAT | RuleGate v0.2 (today) | RuleGate v0.3 (target) |
-|---|---|---|---|---|---|---|---|---|---|
-| Rule syntax / schema validation | Yes | Yes | Yes | Partial | Yes | Yes | Yes | Partial (pySigma parse) | Yes, plus field allow-list |
-| Unknown field rejected | Partial (validators) | Partial (field drift, informational) | Partial | No | Yes (schema) | Yes (schema) | n/a | **No (silent, audit point 8)** | Yes |
-| Positive test on real attack data | Yes (`match_count` per rule) | Yes (`at_least`/`exactly`) | No | No (hunting) | Yes (lab run) | No | Yes (mock events) | Yes | Yes |
-| Ground truth independent of the rule | Partial (sample chosen by rule author) | Partial | n/a | n/a | Yes (Atomic test) | n/a | No (author mocks) | **No (audit point 2)** | Yes (dataset documentation, held-out manifest committed first) |
-| Expected event identified (not just "some match") | No (count only) | No (count only) | n/a | n/a | No | n/a | Yes (per mock) | Yes | Yes |
-| Benign / goodware check | Yes (zero-match on evtx-baseline, allow-list) | Partial (unexpected fires on a corpus) | No | No | No | No | No | Designed, never run | Yes |
-| FP as a rate with uncertainty | No | No | No | No | No | No | No | Designed (Poisson, option A) | Yes (bounds, three-way verdict) |
-| `must_not_alert` labeled benign inside attack data | No | Partial (`at_most`) | No | No | No | No | Yes (mock `false` cases) | **No (audit point 1)** | Yes |
-| Diff of two rule versions, lost/new scenarios | No | No (field-set drift only) | No | No | No | No | No | No | **Yes (core feature)** |
-| Recall with a confidence interval | No | No | No | No | No | No | No | No | Yes (Clopper-Pearson) |
-| Insufficient-data detection (INCONCLUSIVE) | No | No | No | No | No | No | No | Yes (N, host share) | Yes, extended |
-| Corpus quality report (concentration, duplicates, parse errors, time span) | No | No | No | Partial | No | No | No | Partial | Yes |
-| Host clustering / non-independence | No | No | No | No | No | No | No | Partial (host share) | Yes |
-| Reproducibility (pinned commits, SHA-256) | Partial (versions pinned) | Yes (binary attestation) | n/a | n/a | Partial | Partial | n/a | Yes | Yes |
-| Machine-readable reports | Annotations | JUnit, JSON, PR comment | JSON | JSON/CSV | JSON | JSON | JSON | MD, JSON | MD, JSON, HTML, SARIF, GitHub summary |
-| Production feedback (triage dispositions) | No | Yes (scorecard) | No | No | No | No | No | No | Out of scope (roadmap) |
-| Engine coverage beyond Sigma on Windows | All Sigma logsources | Many | Many backends | Windows EVTX | Splunk SPL | Elastic queries | Python | Sysmon EID 10 only | Sysmon/Windows Sigma, EID 10 first |
+| Capability | SigmaHQ CI | rsigma | sigma-cli | Zircolite / Chainsaw / Hayabusa | Splunk contentctl | Elastic DaC | Panther PAT | RuleGate 0.5 |
+|---|---|---|---|---|---|---|---|---|
+| Rule syntax / schema validation | Yes | Yes | Yes | Partial | Yes | Yes | Yes | Yes, plus field allow-list |
+| Unknown field rejected | Partial (validators) | Partial (field drift, informational) | Partial | No | Yes (schema) | Yes (schema) | n/a | Yes |
+| Positive test on real attack data | Yes (`match_count` per rule) | Yes (`at_least`/`exactly`) | No | No (hunting) | Yes (lab run) | No | Yes (mock events) | Yes |
+| Ground truth independent of the rule | Partial (sample chosen by rule author) | Partial | n/a | n/a | Yes (Atomic test) | n/a | No (author mocks) | Yes (dataset documentation, held-out manifest committed first) |
+| Expected event identified (not just "some match") | No (count only) | No (count only) | n/a | n/a | No | n/a | Yes (per mock) | Yes |
+| Benign / goodware check | Yes (zero-match on evtx-baseline, allow-list) | Partial (unexpected fires on a corpus) | No | No | No | No | No | Yes |
+| FP as a rate with uncertainty | No | No | No | No | No | No | No | Yes (bounds, three-way verdict) |
+| `must_not_alert` labeled benign inside attack data | No | Partial (`at_most`) | No | No | No | No | Yes (mock `false` cases) | Yes |
+| Diff of two rule versions, lost/new scenarios | No | No (field-set drift only) | No | No | No | No | No | **Yes (core feature)**; deleted or retired rules FAIL |
+| Recall with a confidence interval | No | No | No | No | No | No | No | Yes (Clopper-Pearson) |
+| Insufficient-data detection (INCONCLUSIVE) | No | No | No | No | No | No | No | Yes |
+| Corpus quality report (concentration, duplicates, parse errors, time span) | No | No | No | Partial | No | No | No | Yes |
+| Host clustering / non-independence | No | No | No | No | No | No | No | Yes |
+| Reproducibility (pinned commits, SHA-256) | Partial (versions pinned) | Yes (binary attestation) | n/a | n/a | Partial | Partial | n/a | Yes |
+| Machine-readable reports | Annotations | JUnit, JSON, PR comment | JSON | JSON/CSV | JSON | JSON | JSON | MD, JSON, HTML, SARIF, GitHub summary |
+| Production feedback (triage dispositions) | No | Yes (scorecard) | No | No | No | No | No | Out of scope (roadmap) |
+| Engine coverage beyond Sigma on Windows | All Sigma logsources | Many | Many backends | Windows EVTX | Splunk SPL | Elastic queries | Python | Sysmon `process_access` (EID 10, LSASS scenarios labelled) and `process_creation` (EID 1, schema only, no labelled scenarios) |
 
 ## 3. What this means for RuleGate
 

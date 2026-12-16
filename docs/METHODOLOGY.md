@@ -1,8 +1,10 @@
-# RuleGate decision methodology (v0.4)
+# RuleGate decision methodology (v0.5)
 
 Author: Amal Karaoud. This document defines what RuleGate measures and how it turns
-measurements into PASS, FAIL, INCONCLUSIVE or ERROR. It extends `METHOD.md` (v0.1 recall method)
-and `BENIGN_PROTOCOL.md` (benign collection protocol), which stay valid for what they cover.
+measurements into PASS, FAIL, INCONCLUSIVE or ERROR. The benign collection protocol is in
+`BENIGN_PROTOCOL.md` and the criteria for a validated benign corpus in
+`BENIGN_CORPUS_PROTOCOL.md`. The v0.1 point-estimate method is kept for the record in
+[history/METHOD-v0.1.md](history/METHOD-v0.1.md).
 
 All numbers in tables were computed with exact formulas (SciPy `beta.ppf`, `chi2.ppf`), and the
 same formulas are implemented and unit-tested in `rulegate.stats`.
@@ -33,10 +35,12 @@ the order ERROR > FAIL > INCONCLUSIVE > PASS.
 |---|---|---|---|---|
 | Rule validity | parses, converts, every field known | | | parse/convert error, **unknown field**, empty query |
 | Baseline validity | | | | the baseline exists but is invalid, or Git cannot read it |
+| Rule in service (0.5) | the candidate keeps an active Sigma `status` | the candidate sets `deprecated` or `unsupported`, the baseline did not | | |
 | Regression (version diff) | no lost scenario | lost scenarios > `regression.max_lost` (default 0) | no applicable scenario (0.4) | candidate cannot run |
 | Silence (absolute, 0.4) | at least one applicable scenario detected | no applicable labelled scenario detected, although their expected events are in the data | no applicable scenario, or every silent scenario lacks a field the rule reads | |
 | `must_not_alert` | no (new) violation, on at least one labelled background event | violations > `must_not_alert.max` (default 0) | no labelled background event in the applicable scenarios (0.4) | |
 | Recall (absolute) | cluster lower bound ≥ `recall.min` | cluster upper bound < `recall.min` | otherwise, no applicable held-out scenario, or no `public_attack` scenario at all (0.4; 0.3: ERROR) | |
+| New benign alerts (version diff) | new alerts ≤ `fp.max_new_alerts` (default 0) | more, and their rate alone exceeds the budget on its lower bound (0.5) | more, below that bound: review them | |
 | FP rate | upper bound ≤ budget, data sufficient, `validated_benign`, no data-quality note | lower bound > budget | otherwise, data insufficient, or data-quality notes (truncated file, cross-asset duplicates, lab validity problems) | a pinned input is missing or altered |
 
 A rule without baseline (new rule) is judged on its own absolute checks (silence,
@@ -71,7 +75,7 @@ performance, which since 0.4 includes every new rule by default.
 | Verdict | When |
 |---|---|
 | PASS | the data are sufficient **and** every gating check passes |
-| FAIL | the rule is silent on every applicable, correctly labelled scenario; or a mandatory check fails (`must_not_alert`); or the false-positive rate exceeds the budget on its exact lower bound |
+| FAIL | the rule is silent on every applicable, correctly labelled scenario; or a mandatory check fails (`must_not_alert`, a lost scenario, a deleted or retired rule, a change to its own gate inputs); or the false-positive rate, or the rate of the new alerts alone, exceeds the budget on its exact lower bound |
 | INCONCLUSIVE | the data are missing, not representative (synthetic only, dev only, presumed benign, too few hosts, one dominant host, data-quality notes, fields absent from the data) or too few to conclude (bounds straddle the threshold) |
 | ERROR | the rule, the configuration, the data or the run is invalid (unknown field, unknown setting, altered pinned input, Git read error, crash) |
 
@@ -107,6 +111,24 @@ Data files are pinned by SHA-256 in the manifests, so changing them needs a mani
 `presumed_benign` data as on `validated_benign` data. Some alerts there may be real attacks, but
 reporting the case as INCONCLUSIVE would let a noisy rule merge under the `warn` policy. The
 report asks for the alerts to be reviewed.
+
+**Excessive new noise (0.5).** In 0.4 any new benign alert in `compare` was INCONCLUSIVE, so
+a change that added hundreds of alerts merged under the `warn` policy with the same exit code
+as a change that added one. Since 0.5 the new alerts are bounded on their own: with `A_new`
+new alerts on `N` eligible events of a benign corpus, RuleGate computes the exact Poisson
+bounds of `A_new/N` scaled by the over-dispersion `φ` of the new alerts across hosts (§5.3).
+If the lower bound exceeds `fp.budget_per_10k`, the increase alone is established to be above
+budget: FAIL. Otherwise the change is INCONCLUSIVE and the report asks for review. In the demo, one
+new alert on 799 synthetic events gives a lower bound of 0.64 per 10k (INCONCLUSIVE); 72 new
+alerts give 733.84 per 10k (FAIL). This holds on `presumed_benign` data as on `validated_benign` data,
+for the reason given above: a FAIL needs only a lower bound.
+
+**Retired rules (0.5).** A Sigma rule whose `status` becomes `deprecated` or `unsupported`
+still parses, converts and matches, so the regression checks see no change, yet deployment
+pipelines that skip such rules (pySigma's status filters, SigmaHQ release packages) lose every
+detection it provided. `compare` therefore FAILs that change, as `ci` FAILs a deleted rule; the
+retirement must be reviewed and merged by hand. Keeping an already retired rule retired is not a
+change and passes this check.
 
 **Merge.** Under `inconclusive_policy: strict` (the default) only PASS exits 0, so only PASS lets
 a pull request merge when the RuleGate job is a required status check (docs/BRANCH_PROTECTION.md).
@@ -162,6 +184,13 @@ Scenarios recorded on the same host by the same operator are correlated (OTRF ca
 06 and 07 share host MKT01). RuleGate reports, next to `k/n`, the number of clusters `C` and a
 conservative cluster-level bound computed with `n_eff = C` and `k_eff = round(C·k/n)`. When
 `C < n`, the report says the scenario count overstates the evidence.
+
+This is a conservative heuristic, not an exact method. Taking `n_eff = C` amounts to assuming
+that the scenarios inside a cluster are perfectly correlated (an intraclass correlation of 1,
+design effect `n/C`), and `k_eff` keeps the observed detection share. When scenarios inside a
+cluster are partly independent the true bound lies between the scenario and the cluster bound.
+An exact cluster-aware interval (for example a beta-binomial model) would need more clusters than
+the public data offers to estimate the correlation; it is listed under future work.
 
 The verdict uses the cluster bound by default (`gate.recall.unit: cluster`); `unit: scenario`
 is available for a team that documents why its scenarios are independent. With the 16 held-out
@@ -235,11 +264,19 @@ concentration, corpus quality (parse errors, duplicates, time span, hosts), and 
 of each input. Precision and F1 are not reported: they depend on the attack-to-benign ratio of
 the test set, which is arbitrary here.
 
+## 6b. Order of the checks
+
+Validity first: an invalid candidate or baseline stops the comparison (ERROR). Then, when both
+versions are usable, `rule_status`, regression, `must_not_alert` and the new benign alerts, in
+that order in the report. The absolute checks (silence, recall, FP rate) gate only a new rule
+under `gate.new_rule: absolute`; for an existing rule they are context. The overall verdict is
+the worst gating verdict (ERROR > FAIL > INCONCLUSIVE > PASS), whatever the order.
+
 ## 7. Multiple rules
 
 Each rule is decided at a one-sided 95% level. With many rules evaluated at once, some
 INCONCLUSIVE or FAIL results will happen by chance; the report counts how many rules were
-evaluated so a reader can judge this. No correction is applied in v0.3 (listed in LIMITATIONS).
+evaluated so a reader can judge this. No correction is applied (listed in LIMITATIONS).
 
 ## 8. Reproducibility
 

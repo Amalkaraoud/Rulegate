@@ -3,109 +3,143 @@
 # RuleGate
 
 [![CI](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml)
+[![RuleGate](https://github.com/Amalkaraoud/Rulegate/actions/workflows/rulegate.yml/badge.svg?branch=main)](https://github.com/Amalkaraoud/Rulegate/actions/workflows/rulegate.yml)
 ![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
 
-RuleGate decides whether a change to a Sigma detection rule can be merged. It replays pinned,
-public attack recordings and benign event corpora against the old and the new version of the
-rule, and answers five questions with evidence:
+**A pre-merge gate for Sigma detection rules.** RuleGate replays pinned public attack recordings
+and benign event corpora against the old and the new version of a rule, and tells a pull
+request whether the change loses detections, adds noise, breaks the rule, or cannot be judged
+on the data available.
 
-1. Does the change lose detections, and which attack scenarios?
-2. Does it add alerts on benign activity, and how many?
-3. Is the data sufficient to conclude, or is the honest answer "not known"?
-4. Can continuous integration accept the change (exit code)?
-5. Can anyone reproduce and audit the decision (pinned inputs, versioned JSON, SARIF)?
+Version 0.5.0 · research prototype by Amal Karaoud · scope: Windows Sysmon process access
+(Event ID 10) to LSASS, MITRE ATT&CK T1003.001 · evaluated on public data only.
 
-Version 0.4.0. Scope today: Windows Sysmon process-access events (EID 10) aimed at LSASS
-(MITRE ATT&CK T1003.001). Status: research prototype, evaluated on public data only. The
-project CI runs on GitHub (Ubuntu and Windows, Python 3.11 to 3.13); the rule-validation
-workflow for pull requests has been simulated locally but not yet run on GitHub.
+## The problem
 
-## Who it is for
+Detection teams keep Sigma rules in Git, and a one-line edit made to silence noise can quietly
+stop a rule from detecting credential dumping. Linters check syntax; they do not say which
+attacks a change stops detecting, and a "zero alerts on a sample" check cannot tell a quiet rule
+from a broken one. Reviewers end up approving rule changes on intuition.
 
-- **Detection engineers** who keep Sigma rules in Git and want a pull request to show which
-  attack scenarios a change loses or gains before it is merged.
-- **SOC leads** who need a recorded, reproducible reason for accepting a rule change, and a
-  clear "not enough data" instead of a false green light.
-- **Reviewers and auditors** who must recompute a decision from pinned inputs.
+## What RuleGate does
 
-RuleGate does not replace a SIEM, a detection lab or threat hunting tools such as Chainsaw or
-Zircolite; [docs/research/TOOL_COMPARISON.md](docs/research/TOOL_COMPARISON.md) explains where it
-sits among existing tools.
+For every changed rule in a pull request, RuleGate:
 
-## Architecture
+1. validates it (YAML, log source, **every field name** against the Sysmon schema) and converts it
+   with pySigma;
+2. runs the baseline and the candidate on the same frozen data in an in-memory SQLite engine;
+3. reports the attack scenarios **lost or gained**, new alerts on labelled background activity,
+   and new alerts on benign data, with exact statistical bounds;
+4. returns one verdict and an exit code that a required GitHub check can enforce.
+
+| Verdict | Exit | Meaning |
+|---|---:|---|
+| PASS | 0 | Every gating check passed on sufficient evidence |
+| FAIL | 1 | Established problem: lost scenario, new alert on labelled background, rule deleted or retired, excessive new noise, silent new rule, or a change that also relaxes its own gate |
+| ERROR | 2 | Invalid rule, configuration, data or run (unknown field, broken YAML, altered dataset, Git error). Never a silent PASS |
+| INCONCLUSIVE | 3 | The data cannot support a conclusion (bounds straddle the threshold, presumed-benign or synthetic data, too few hosts) |
+
+Under the default `strict` policy only PASS exits 0, so only PASS can merge.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    PR["Pull request<br/>changed Sigma rule"] --> CI["rulegate ci<br/>git diff base...HEAD"]
-    CI --> V["Baseline and candidate<br/>validate fields, convert with pySigma"]
-    M["Manifests<br/>URL, SHA-256, split, labels"] --> F["datasets fetch / prepare<br/>HTTPS, size limits, digest check"]
-    F --> DB[("In-memory SQLite<br/>Sysmon EID 10 events")]
-    V --> DB
-    DB --> G{"Differential gate<br/>lost / new scenarios<br/>must_not_alert<br/>new benign alerts"}
-    DB --> C["Context<br/>exact recall and FP bounds"]
-    G --> R["Reports<br/>MD, JSON, HTML, SARIF, summary"]
-    C --> R
-    G --> X["Exit code<br/>0 PASS, 1 FAIL, 2 ERROR, 3 INCONCLUSIVE"]
+    PR["Pull request<br/>changed Sigma rules"] --> PLAN["rulegate ci --plan<br/>which rules changed?"]
+    PLAN -- "no rule changed" --> OK["PASS: nothing to gate<br/>(seconds, no download)"]
+    PLAN -- "rules changed" --> FETCH["datasets fetch / prepare<br/>HTTPS, SHA-256 pins, size limits"]
+    FETCH --> ENG[("In-memory SQLite<br/>Sysmon EID 10 events<br/>read-only queries")]
+    PR --> CONV["Baseline + candidate<br/>field allow-list, pySigma to SQL"]
+    CONV --> ENG
+    ENG --> GATE{"Differential gate<br/>rule status · lost scenarios<br/>must_not_alert · new benign alerts"}
+    ENG --> CTX["Absolute context<br/>Clopper-Pearson recall<br/>Poisson FP bounds"]
+    GATE --> V["Verdict + exit code<br/>PASS 0 · FAIL 1 · ERROR 2 · INCONCLUSIVE 3"]
+    CTX --> REP["Reports: Markdown, JSON,<br/>HTML, SARIF, CI summary"]
+    GATE --> REP
+    V --> CHK["Required GitHub check<br/>blocks the merge"]
 ```
 
-## Quick start
+More detail, module by module: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Python 3.11 or newer. On Linux or macOS:
+## Try it in one minute (offline, synthetic data)
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[evtx]"
-.venv/bin/rulegate demo          # deterministic, offline, synthetic data, about 1 s
-.venv/bin/rulegate doctor
+python3 -m venv .venv && .venv/bin/python -m pip install -e .
+.venv/bin/rulegate demo
 ```
 
-On Windows PowerShell:
+On Windows PowerShell: `py -3 -m venv .venv`, `.\.venv\Scripts\python.exe -m pip install -e .`,
+then `.\.venv\Scripts\rulegate.exe demo`. The demo builds nine rule changes on clearly labelled
+synthetic data and checks that each reaches its expected verdict:
 
-```powershell
-py -3 -m venv .venv              # any installed Python 3.11 or newer
-.\.venv\Scripts\python.exe -m pip install -e ".[evtx]"
-.\.venv\Scripts\rulegate.exe demo
-"Exit code: $LASTEXITCODE"
-```
+| Change | Verdict |
+|---|---|
+| Filter a backup agent, keep every detection | PASS |
+| Drop the full-access mask `0x1fffff`: a scenario is lost | FAIL |
+| Add mask `0x1001`: 72 new benign alerts, above budget on the lower bound | FAIL |
+| Misspell `GrantedAccess` | ERROR |
+| Add a mask seen once on one benign host (1 new alert to review) | INCONCLUSIVE |
+| Add a mask that Defender uses inside the attack captures | FAIL |
+| New rule, quiet everywhere, but synthetic data cannot prove recall | INCONCLUSIVE |
+| New rule silent on every applicable scenario | FAIL |
+| Same logic, `status: deprecated` (pipelines would skip it) | FAIL |
 
-`rulegate demo` builds five rule changes on clearly labelled synthetic data and shows each
-verdict: a safe tightening (PASS), a lost scenario (FAIL), a misspelt field (ERROR), new alerts
-that need review (INCONCLUSIVE) and new alerts on labelled background activity (FAIL). Synthetic
-data is never counted as evidence; `evaluate` on it reports recall as ERROR on purpose.
+`python tools/pr_demo.py` goes one step further: a throwaway Git repository with 16 pull-request
+branches (including "fail, then fixed on the same branch") gated by `rulegate ci` exactly as in
+CI ([docs/PR_DEMO.md](docs/PR_DEMO.md)).
 
-To work on real public data (about 650 MB downloaded, of which 621 MB are benign archives that `prepare --delete-archives` removes once converted; everything is SHA-256 verified and nothing is executed):
+## Results on public data
 
-```bash
-rulegate datasets fetch                       # attack scenarios and benign archives
-rulegate datasets prepare --delete-archives   # benign EVTX to JSON lines, dev/test split
-rulegate compare --candidate rules/rulegate/lsass_suspicious_access.yml --baseline-ref HEAD
-```
+Measured with the real rule [`rules/rulegate/lsass_suspicious_access.yml`](rules/rulegate/lsass_suspicious_access.yml)
+on 22 public attack scenarios (OTRF Security-Datasets, EVTX-ATTACK-SAMPLES,
+EVTX-to-MITRE-Attack) and the NextronSystems EVTX baseline, all pinned by SHA-256.
 
-## Example: a change that loses a detection
+| Question | Result | What it supports |
+|---|---|---|
+| Did the v0.3 revision of the rule lose anything? (single held-out judgement) | **PASS**: no scenario lost or gained, no new alert on labelled background, 54 benign test alerts removed | The revision is safe relative to the previous rule |
+| Does a tempting regression get caught? (0.5: exclude an antivirus service and drop mask `0x1fffff`) | **FAIL**, exit 1: 6,232 of 6,261 benign alerts gone, but 11 attack scenarios lost; restoring the mask gives **PASS** | The gate catches a realistic tuning mistake on real data, in 16 s |
+| Absolute held-out recall | 15/16 scenarios in 9 clusters; 95 % cluster bound [0.571, 0.994]: **INCONCLUSIVE** at a 0.85 target | 9 clusters cannot establish 0.85; about 19 would be needed |
+| Benign alert rate | 6,261 alerts on 7,401 test events: **FAIL** on presumed-benign data | The public "goodware" corpus is noisy and unvalidated |
+| Dev vs test noise reduction (−78.33 % vs −0.86 %) | Explained by the mix of processes, not overfitting | [docs/research/GAP_ANALYSIS.md](docs/research/GAP_ANALYSIS.md) |
+| Engine scaling | linear: 1,000,000 events loaded in about 6.5 s, 957 MB | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
 
-In the demo, the candidate drops the access mask `0x1fffff` to silence noise. The Markdown
-report (excerpt, synthetic data) shows which scenario is lost and why the build fails:
+These numbers do **not** say the rule is production-ready. Full figures, commands and caveats:
+[docs/EVALUATION.md](docs/EVALUATION.md).
 
-```text
-Verdict: FAIL (exit code 1, inconclusive policy strict)
+## Why it is different
 
-| Check                                | Gating | Verdict | Measurement                              |
-|--------------------------------------|--------|---------|------------------------------------------|
-| Rule validity                        | yes    | PASS    |                                          |
-| Regression: scenarios lost or gained | yes    | FAIL    | lost: demo-procdump-full-access          |
-| New alerts on labelled background    | yes    | PASS    | 0 (max 0)                                |
-| New alerts on benign data            | yes    | PASS    | 0 new, 0 removed                         |
-```
+Running Sigma on EVTX with SQLite (Zircolite) and per-rule regression tests (SigmaHQ CI, rsigma,
+Splunk contentctl) already exist. In the documentation reviewed
+([docs/research/TOOL_COMPARISON.md](docs/research/TOOL_COMPARISON.md)), RuleGate adds:
 
-The same result is written as JSON (for tools), standalone HTML (for people), SARIF (for code
-scanning) and a GitHub step summary.
+- a **version-to-version decision**: the scenarios a change loses or gains, named;
+- **statistical honesty**: exact Clopper-Pearson and Poisson bounds, clustered by host or
+  campaign, and an explicit INCONCLUSIVE when the data cannot decide;
+- **ground-truth discipline**: labels from dataset documentation, a held-out split committed
+  before tuning, `must_not_alert` labels, data categories that never mix;
+- **fail-closed CI**: unknown fields, invalid baselines, deleted or retired rules and
+  self-relaxed gates are ERROR or FAIL, never PASS.
 
-## GitHub Actions
+## Limits
 
-`rulegate ci --base-ref origin/main` compares every gated rule changed since the base revision,
-following renames; deleting a gated rule, moving it out of the folder or renaming it to a non-rule name is a FAIL. The repository ships a composite action
-([action.yml](action.yml)); a detection repository uses it like this (full file in
-[examples/rulegate-pull-request.yml](examples/rulegate-pull-request.yml)):
+- One behaviour (Sysmon EID 10 to LSASS). Other techniques need their own labelled scenarios.
+- No independently validated benign corpus: a false-positive PASS is impossible on today's
+  public data, by design ([docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md)).
+- 16 held-out scenarios in 9 clusters cap the recall evidence; the held-out split has been used
+  once, with one documented caveat.
+- SQLite simulates Sigma semantics, not a given SIEM; no SIEM parity has been measured on a real
+  installation ([docs/SIEM_ADAPTERS.md](docs/SIEM_ADAPTERS.md)).
+- Single maintainer: the gate's own code and workflow are protected by review and the branch
+  ruleset, not by RuleGate itself.
+
+All limits: [docs/LIMITATIONS.md](docs/LIMITATIONS.md). Future work: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Use it in CI
+
+This repository gates its own rules with
+[.github/workflows/rulegate.yml](.github/workflows/rulegate.yml). A detection repository uses the
+composite action pinned to a reviewed commit
+([examples/rulegate-pull-request.yml](examples/rulegate-pull-request.yml)):
 
 ```yaml
 permissions:
@@ -123,109 +157,57 @@ jobs:
           base-ref: origin/${{ github.base_ref }}
 ```
 
-Every option is in [docs/CLI.md](docs/CLI.md).
+A red check blocks a merge only when it is a **required status check** on a protected branch.
+On pull requests that change no rule the job reports "nothing to gate" in seconds, so requiring
+it never blocks ordinary changes. Setup and the GitHub demonstration:
+[docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md), [docs/PR_DEMO.md](docs/PR_DEMO.md),
+[docs/CI_CD.md](docs/CI_CD.md).
 
-Two different kinds of CI are involved, and only the second one judges rules:
+## Reproduce the real-data results
 
-| | Software-quality CI | Rule-validation CI |
-|---|---|---|
-| File | [.github/workflows/ci.yml](.github/workflows/ci.yml) in this repository | [examples/rulegate-pull-request.yml](examples/rulegate-pull-request.yml), copied into a detection repository |
-| Question | Is RuleGate itself correct? | Can this rule change be merged? |
-| Runs | `ruff`, `mypy --strict`, tests on Ubuntu and Windows (Python 3.11 to 3.13), 95 % coverage gate, mutation check, secret scan, package build | `rulegate ci --base-ref origin/<base>` on the changed Sigma rules |
-| Status | green on GitHub ([badge](https://github.com/Amalkaraoud/Rulegate/actions/workflows/ci.yml)) | simulated locally; no demonstration pull request on GitHub yet |
+About 650 MB are downloaded (621 MB of benign archives, removable after conversion); every file is
+SHA-256 verified and nothing from a dataset is executed.
 
-A red RuleGate check blocks a merge only when the target branch is protected and the check is
-listed as a required status check (repository settings, branch protection or rulesets);
-otherwise it is only a signal. [docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md) explains
-the difference and `tools/branch_protection.py` applies the protection (dry run unless `--apply`).
-[docs/PR_DEMO.md](docs/PR_DEMO.md) runs ten pull-request scenarios locally on synthetic data
-(`tools/pr_demo.py`) and shows which ones a required check would block.
+```bash
+.venv/bin/python -m pip install -e ".[evtx]"
+.venv/bin/rulegate datasets fetch
+.venv/bin/rulegate datasets prepare --delete-archives
+.venv/bin/rulegate compare --candidate rules/rulegate/lsass_suspicious_access.yml --baseline-ref 543afb4
+```
 
-## Verdicts and exit codes
+Step-by-step instructions for Windows and Linux: [docs/REPRODUCE.md](docs/REPRODUCE.md).
 
-| Verdict | Exit | Meaning |
-|---|---:|---|
-| PASS | 0 | Every gating check passed with sufficient evidence |
-| FAIL | 1 | A gating check failed: a scenario is lost, a labelled must-not-alert event now alerts, or new benign alerts exceed the budget |
-| ERROR | 2 | The input or the run is invalid: unknown field, broken YAML, missing or altered dataset, Git error. Never a silent PASS |
-| INCONCLUSIVE | 3 | The data cannot support a conclusion (bounds straddle the target, too few hosts, presumed benign data) |
+## Quality
 
-`--inconclusive-policy strict|fail|warn` maps INCONCLUSIVE to 3, 1 or 0; the verdict itself is
-always reported unchanged. Interrupted runs exit 130.
-
-## How it decides
-
-- **Differential gate first.** The gating question is what changed between the baseline and
-  the candidate: scenarios lost or gained, new alerts on labelled background activity, new
-  alerts on benign data. Absolute recall and false-positive rates are reported as context with
-  exact bounds; they gate only when the data can support them.
-- **Exact statistics.** One-sided Clopper-Pearson bounds for recall, counted over independent
-  clusters (hosts or campaigns) by default because scenarios from one lab are not independent.
-  Exact Poisson bounds for benign alert rates, widened by a quasi-Poisson over-dispersion
-  factor across hosts. The 15,000-event rule of thumb is the rule of three (14,979 events to
-  bound a zero-alert rate under 2 per 10,000 at 95 %).
-- **Data categories never mix.** `labeled_malicious`, `validated_benign`, `presumed_benign`,
-  `background`, `ambiguous` and `synthetic` have separate roles. A false-positive PASS needs
-  validated benign data from at least 3 hosts with no host above half the events and no data
-  quality note; presumed benign data can only give FAIL or INCONCLUSIVE; synthetic data is never
-  evidence.
-- **No leakage.** Rules are tuned on the dev split. The held-out split was used once for the
-  v0.3 rule revision and is recorded as such.
-
-The full rationale is in [docs/METHODOLOGY.md](docs/METHODOLOGY.md); decisions are recorded in
-[docs/adr/](docs/adr/).
-
-## Results on public data (measured on 2026-12-15)
-
-| Measurement | Result |
-|---|---|
-| Public attack scenarios | 22 (6 dev, 16 held-out) from OTRF Security-Datasets, EVTX-ATTACK-SAMPLES and EVTX-to-MITRE-Attack, pinned by SHA-256 |
-| Benign corpus | EVTX baseline (Apache-2.0), 7,637 eligible EID 10 events on 7 hosts, `presumed_benign` |
-| v0.3 rule revision, dev | recall 6/6 kept; benign dev alerts 120 → 26 of 236 events |
-| v0.3 rule revision, single held-out judgement | **PASS**: no scenario lost or gained, no new must-not-alert alert, 0 new and 54 removed benign alerts |
-| Absolute held-out recall (context) | 15/16 scenarios in 9 clusters; 95 % cluster bound [0.571, 0.994]: **INCONCLUSIVE** against a 0.85 target |
-| Absolute benign rate (context) | 6,261 alerts on 7,401 test events: **FAIL**, and the data is `presumed_benign` |
-| SigmaHQ reference rules, union | 12/16 held-out scenarios detected, at the cost of more than 6,000 benign test alerts |
-
-These numbers say the revision is safe relative to the previous rule. They do not say the rule
-is good enough for production: the public benign data is noisy and unvalidated, and 16 held-out
-scenarios from 9 clusters cannot establish recall at 0.85. Details and the exact commands are in
-[docs/EVALUATION.md](docs/EVALUATION.md).
-
-## Quality checks
-
-Run locally on 2026-12-15 for 0.4.0 (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for timings):
-`pytest` (467 tests; 97.1 % line and 92.3 % branch coverage with the public data downloaded;
-the CI gate requires 95 % combined line and branch coverage without it, 95.8 % measured on a copy
-without the data or the Git history) on
-Python 3.11, 3.12 and 3.13, `ruff`, `mypy --strict`, a mutation check of 44 targeted mutants in
-an isolated copy (`tools/mutation_check.py`), `pip-audit` on the hashed lock files, `actionlint`
-and `zizmor` on the workflows. Deterministic reports: with `SOURCE_DATE_EPOCH` set and the same
-output folder, the demo files are byte-identical across runs and across Python 3.11 and 3.13.
+Measured on 2026-12-16 for 0.5.0: 477 tests (473 passed and 4 Windows-only skipped on Linux),
+`ruff`, `mypy --strict` for Linux, Windows and macOS, 48/48 targeted mutants killed
+(`tools/mutation_check.py`), `actionlint` and `zizmor` with no finding, hashed lock files with
+`pip-audit`, secret scan, and byte-identical reports with `SOURCE_DATE_EPOCH`. The CI runs on
+Ubuntu 24.04 and Windows Server 2025 with Python 3.11 to 3.13 and requires 95 % line and branch
+coverage.
 
 ## Documentation
 
-- [docs/CLI.md](docs/CLI.md): every command, option and exit code.
-- [docs/METHODOLOGY.md](docs/METHODOLOGY.md): the decision model and its statistics.
-- [docs/EVALUATION.md](docs/EVALUATION.md): results on public data, with commands.
-- [docs/research/DATASETS.md](docs/research/DATASETS.md): dataset inventory, provenance, licences.
-- [docs/research/TOOL_COMPARISON.md](docs/research/TOOL_COMPARISON.md): comparison with existing tools.
-- [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
-- [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
-- [docs/BENIGN_PROTOCOL.md](docs/BENIGN_PROTOCOL.md) and [lab/README.md](lab/README.md): the
-  protocol and lab scripts for collecting validated benign data (not run by this project).
-- [docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md): how an independent benign
-  corpus earns `validated_benign` (review record checked by RuleGate, no automatic promotion).
-- [docs/SIEM_ADAPTERS.md](docs/SIEM_ADAPTERS.md): converting a rule for Splunk or Elasticsearch
-  and measuring whether the SIEM flags the same events (no SIEM validated yet).
-- [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
-
-The French video, slides and [docs/DEMO.md](docs/DEMO.md) in `presentation/` describe the
-earlier v0.2 demonstration (3 OTRF scenarios); their numbers are not those of v0.3.
+| Topic | Document |
+|---|---|
+| Architecture and modules | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Decision model and statistics | [docs/METHODOLOGY.md](docs/METHODOLOGY.md), [docs/adr/](docs/adr/) |
+| Every command, option and exit code | [docs/CLI.md](docs/CLI.md) |
+| Results, benchmarks, reproduction | [docs/EVALUATION.md](docs/EVALUATION.md), [docs/BENCHMARKS.md](docs/BENCHMARKS.md), [docs/REPRODUCE.md](docs/REPRODUCE.md) |
+| Datasets, provenance, licences | [docs/research/DATASETS.md](docs/research/DATASETS.md) |
+| Research notes | [GAP_ANALYSIS](docs/research/GAP_ANALYSIS.md), [SYSMON_EID1_STUDY](docs/research/SYSMON_EID1_STUDY.md), [TOOL_COMPARISON](docs/research/TOOL_COMPARISON.md) |
+| Sigma rules and examples | [rules/README.md](rules/README.md) |
+| CI/CD, branch protection, PR demo | [docs/CI_CD.md](docs/CI_CD.md), [docs/BRANCH_PROTECTION.md](docs/BRANCH_PROTECTION.md), [docs/PR_DEMO.md](docs/PR_DEMO.md) |
+| Benign data protocols | [docs/BENIGN_PROTOCOL.md](docs/BENIGN_PROTOCOL.md), [docs/BENIGN_CORPUS_PROTOCOL.md](docs/BENIGN_CORPUS_PROTOCOL.md), [lab/README.md](lab/README.md) |
+| SIEM conversion and parity | [docs/SIEM_ADAPTERS.md](docs/SIEM_ADAPTERS.md) |
+| Security | [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
+| Limits and future work | [docs/LIMITATIONS.md](docs/LIMITATIONS.md), [docs/ROADMAP.md](docs/ROADMAP.md) |
+| History | [CHANGELOG.md](CHANGELOG.md), [docs/history/](docs/history/) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## Licence
 
 Copyright Amal Karaoud. All rights reserved; see [LICENSE](LICENSE). Datasets are not
 redistributed: they are downloaded at run time under their own licences (MIT, GPL-3.0, CC0 1.0,
-Apache-2.0), listed in [docs/research/DATASETS.md](docs/research/DATASETS.md). SigmaHQ rules
-in `rules/sigmahq/` are under the Detection Rule License 1.1.
+Apache-2.0), listed in [docs/research/DATASETS.md](docs/research/DATASETS.md). SigmaHQ rules in
+`rules/sigmahq/` are under the Detection Rule License 1.1.

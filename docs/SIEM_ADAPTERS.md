@@ -6,7 +6,7 @@ own field names, types and string comparisons. A verdict from RuleGate holds in 
 both flag the same events. This page gives the conversion commands and a procedure, with
 `tools/siem_parity.py`, to measure that.
 
-**No SIEM has been validated by this project.** Status on 2026-12-15:
+**No SIEM has been validated by this project.** Status on 2026-12-16 (unchanged in 0.5):
 
 | Part | Status |
 |---|---|
