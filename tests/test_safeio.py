@@ -105,3 +105,16 @@ def test_generated_queries_may_only_read_the_events_table(conn):
         with pytest.raises(sqlite3.DatabaseError, match=r"not authorized|prohibited"):
             run_query(conn, hostile)
     assert conn.execute("SELECT count(*) FROM logs").fetchone()[0] == 2  # nothing was changed
+
+
+def test_crlf_checkout_keeps_the_rule_digest(tmp_path):
+    """Git for Windows with core.autocrlf checks rules out with CRLF; 0.4 then recorded another SHA-256."""
+    lf = OWN_RULE.read_bytes().replace(b"\r\n", b"\n")
+    crlf = tmp_path / "crlf.yml"
+    crlf.write_bytes(lf.replace(b"\n", b"\r\n"))
+    plain = tmp_path / "lf.yml"
+    plain.write_bytes(lf)
+    a = load_rule_version("a", "a.yml", read_rule_file(crlf))
+    b = load_rule_version("b", "b.yml", read_rule_file(plain))
+    assert a.usable and a.sha256 == b.sha256 and a.queries == b.queries
+    assert "\r" not in read_text_limited(crlf)
