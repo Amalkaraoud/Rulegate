@@ -231,12 +231,21 @@ def test_compare_cases_on_synthetic_data(demo_cfg):
     drop = checks_by_name(compare_rules(cfg, base, version(out, "drop-full-access-mask")))
     assert drop["regression"]["lost"] == [{"id": "demo-procdump-full-access", "split": "heldout"}]
     broad = compare_rules(cfg, base, version(out, "broaden-new-benign-alerts"))
-    assert broad["exit_code"] == 3 and checks_by_name(broad)["fp_increase"]["new_alerts"] == 2
+    assert broad["exit_code"] == 3 and checks_by_name(broad)["fp_increase"]["new_alerts"] == 1
     warn = compare_rules({**cfg, "gate": {"inconclusive_policy": "warn"}}, base,
                          version(out, "broaden-new-benign-alerts"))
     assert warn["verdict"] == "INCONCLUSIVE" and warn["exit_code"] == 0
     bg = checks_by_name(compare_rules(cfg, base, version(out, "broaden-labelled-background")))
     assert bg["must_not_alert_regression"]["count"] == 4
+    noise = compare_rules(cfg, base, version(out, "broaden-excessive-noise"))
+    n = checks_by_name(noise)["fp_increase"]
+    assert noise["verdict"] == "FAIL" and n["verdict"] == "FAIL" and n["new_alerts"] == 72
+    assert n["new_lower_per_10k"] > n["budget_per_10k"] and "exceeds the false-positive budget" in n["reasons"][0]
+    retired = compare_rules(cfg, base, version(out, "retire-by-status"))
+    status = checks_by_name(retired)["rule_status"]
+    assert retired["verdict"] == "FAIL" and status["verdict"] == "FAIL"
+    assert (status["baseline_status"], status["candidate_status"]) == ("test", "deprecated")
+    assert checks_by_name(retired)["regression"]["verdict"] == "PASS"  # same logic: only the status tells
     typo = compare_rules(cfg, base, version(out, "field-name-typo"))
     assert typo["verdict"] == "ERROR" and typo["context_checks"] == []
 
@@ -273,7 +282,8 @@ COMPARE_MATRIX = [
     ("invalid", "invalid", "differential", "ERROR", 2),
     ("invalid", "silent", "absolute", "ERROR", 2),
     ("absent", "silent", "differential", "PASS", 0),         # documented policy: nothing regressed
-    ("absent", "alerting", "differential", "INCONCLUSIVE", 3),  # every benign alert is new
+    # every benign alert is new; 0.5: their rate alone exceeds the budget on its lower bound (0.4: INCONCLUSIVE)
+    ("absent", "alerting", "differential", "FAIL", 1),
     ("absent", "invalid", "differential", "ERROR", 2),
     # 0.4: a new rule silent on the labelled fixtures fails; one that alerts fails on its benign
     # false-positive rate. 0.3 returned ERROR for both (recall cannot be measured on synthetic data).
@@ -517,3 +527,46 @@ def test_duplicated_condition_changes_no_measurement_and_no_verdict(demo_cfg):
         tmp.unlink()
     assert ev_dup["measurements"] == ev_rule["measurements"]
     assert [c["verdict"] for c in ev_dup["checks"]] == [c["verdict"] for c in ev_rule["checks"]]
+
+
+# --- 0.5: an excessive false-positive increase and a retired rule fail ---------------------
+
+def _fp_corpus():
+    return _corpus("presumed_benign", n=15_000)
+
+
+def _alerts(n, host="h0"):
+    return [{"Computer": host, "SourceImage": "C:\\x.exe", "GrantedAccess": "0x1010", "_rulegate_event": f"{host}-{i}"}
+            for i in range(n)]
+
+
+@pytest.mark.parametrize(("new", "verdict"), [(0, "PASS"), (1, "INCONCLUSIVE"), (3, "INCONCLUSIVE"), (12, "FAIL")])
+def test_fp_increase_fails_only_when_the_new_rate_alone_exceeds_the_budget(new, verdict):
+    from rulegate.gate import fp_increase_check
+    corpus = _fp_corpus()  # 15,000 events: 3 new alerts are 2 per 10k, lower bound below the budget
+    alerts = [a for i in range(new) for a in _alerts(1, f"h{i % 3}")]
+    for i, a in enumerate(alerts):
+        a["_rulegate_event"] = str(i)
+    check = fp_increase_check({"_keys": [], "_alerts": []},
+                              {"_keys": [a["_rulegate_event"] for a in alerts], "_alerts": alerts},
+                              gate_settings({}), corpus)
+    assert check["verdict"] == verdict, check
+    if new:
+        assert check["new_per_10k"] == pytest.approx(new * 10_000 / 15_000)
+        assert (check["new_lower_per_10k"] > 2) == (verdict == "FAIL")
+
+
+def test_retiring_an_active_rule_fails_but_keeping_it_retired_does_not(demo_cfg):
+    cfg, out = demo_cfg
+    base_text = read_rule_file(out / "rules" / "baseline.yml")
+    for status in ("deprecated", "unsupported"):
+        cand = load_rule_version("candidate", "rules/c.yml", base_text.replace("status: test", f"status: {status}"))
+        assert cand.disabled and cand.describe()["sigma_status"] == status
+        r = compare_rules(cfg, load_rule_version("baseline", "rules/b.yml", base_text), cand)
+        assert r["verdict"] == "FAIL" and checks_by_name(r)["rule_status"]["verdict"] == "FAIL"
+    retired = base_text.replace("status: test", "status: deprecated")
+    both = compare_rules(cfg, load_rule_version("baseline", "rules/b.yml", retired),
+                         load_rule_version("candidate", "rules/c.yml", retired))
+    assert checks_by_name(both)["rule_status"]["verdict"] == "PASS"
+    unset = load_rule_version("candidate", "rules/c.yml", base_text.replace("status: test\n", ""))
+    assert unset.sigma_status is None and not unset.disabled
