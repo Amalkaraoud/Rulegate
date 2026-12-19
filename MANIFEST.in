@@ -1,4 +1,4 @@
-include LICENSE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md rulegate.yaml action.yml uv.lock
+include LICENSE NOTICE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md rulegate.yaml action.yml uv.lock
 graft tests
 graft datasets
 graft rules

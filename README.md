@@ -207,7 +207,9 @@ coverage.
 
 ## Licence
 
-Copyright Amal Karaoud. All rights reserved; see [LICENSE](LICENSE). Datasets are not
-redistributed: they are downloaded at run time under their own licences (MIT, GPL-3.0, CC0 1.0,
-Apache-2.0), listed in [docs/research/DATASETS.md](docs/research/DATASETS.md). SigmaHQ rules in
-`rules/sigmahq/` are under the Detection Rule License 1.1.
+Copyright 2026 Amal Karaoud. RuleGate's original code is licensed under the
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+
+The [SigmaHQ reference rules](rules/sigmahq/README.md) remain under the Detection Rule
+License 1.1 (DRL 1.1). RuleGate downloads external datasets at runtime and does not
+redistribute them. Their terms are listed in [DATASETS.md](docs/research/DATASETS.md).

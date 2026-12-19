@@ -227,14 +227,12 @@ Search scope: GitHub repositories named above, their linked documentation, Sigma
 workflows, and web searches on 2026-12-15. Absence of a source here means "not found in this
 search", not "does not exist".
 
-## 5. Licence notes for your ownership
+## 5. Licences and redistribution
 
-- RuleGate's code stays yours ("All Rights Reserved", unchanged).
-- SigmaHQ rules copied in `rules/sigmahq/` are under the Detection Rule License 1.1: attribution
-  is required, and they remain the authors' work. They are third-party content inside the repo.
-- EVTX-ATTACK-SAMPLES is GPL-3.0: never bundle these files with a distributed product. Runtime
-  download by the user keeps RuleGate's licence independent.
-- OTRF (MIT), evtx-baseline and Splunk attack_data (Apache-2.0): runtime download with the
-  licence notice in this document.
-- EVTX-to-MITRE-Attack (CC0): the only source here whose files could be bundled as test fixtures
-  without conditions.
+RuleGate's original code is covered by the [Apache License 2.0](../../LICENSE).
+See [NOTICE](../../NOTICE) for attribution. The [SigmaHQ reference rules](../../rules/sigmahq/README.md)
+remain under the Detection Rule License 1.1 (DRL 1.1).
+
+RuleGate does not redistribute external datasets. It downloads selected files at runtime.
+Each source retains its own terms, including MIT for OTRF, GPL-3.0 for EVTX-ATTACK-SAMPLES,
+Apache-2.0 for evtx-baseline and Splunk attack_data, and CC0 1.0 for EVTX-to-MITRE-Attack.
