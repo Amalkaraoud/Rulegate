@@ -1,0 +1,13 @@
+RuleGate
+Copyright 2026 Amal Karaoud
+
+RuleGate's original code is licensed under Apache-2.0.
+
+The two unmodified SigmaHQ rules in rules/sigmahq/ remain under the
+Detection Rule License 1.1 (DRL 1.1). Their authors and source links
+are listed in rules/sigmahq/README.md and in the rule files.
+Source: https://github.com/SigmaHQ/sigma/tree/9688134317a26242bf6e3a1a047e2a4451fcd648
+Licence: https://github.com/SigmaHQ/Detection-Rule-License/blob/main/LICENSE.Detection.Rules.md
+
+RuleGate does not redistribute the external datasets. They are downloaded
+at runtime under their own terms. See docs/research/DATASETS.md.
